@@ -43,11 +43,25 @@ malformed JSON → 400 `BAD_JSON`, oversize body → 413, anything else → 500 
 
 ## Security baseline
 
-- `helmet` with a restrictive Content-Security-Policy (`default-src 'self'`, no framing, no plugins;
-  inline styles allowed for the editor).
-- `x-powered-by` disabled; `trust proxy` enabled in production (Render terminates TLS).
-- JSON body limit of 2 MB.
-- Configuration and secrets only via environment variables; `.env` files are gitignored.
+- **Content-Security-Policy** set by `helmet`, built explicitly with `useDefaults: false`:
+  - `default-src`, `script-src`, `style-src`, `connect-src` and `font-src` are all `'self'`;
+  - `img-src 'self' data:`;
+  - `script-src-attr 'none'`, `object-src 'none'` and `frame-ancestors 'none'`;
+  - `base-uri 'self'` and `form-action 'self'`;
+  - `upgrade-insecure-requests` in production only.
+
+  There is no `'unsafe-inline'` for scripts or styles. Tiptap's runtime `<style>` tag is disabled
+  (`injectCSS: false`) and its base CSS lives in `client/src/index.css`. ProseMirror sets styles only
+  through the CSSOM, which CSP permits. A client test asserts that no style tag is injected, and a
+  server test pins the policy.
+- Other helmet headers: HSTS, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `Cross-Origin-Opener-Policy: same-origin`, and `X-Frame-Options`.
+- `Cache-Control: no-store` on every `/api` response, errors included, so private document data is
+  never kept in browser or proxy caches. This matters on shared computers and for the back button
+  after sign-out.
+- `x-powered-by` is disabled. `trust proxy` is enabled in production, because Render terminates TLS.
+- The JSON body limit is 2 MB.
+- Configuration and secrets come only from environment variables; `.env` files are gitignored.
 
 ## Data model
 
@@ -124,6 +138,8 @@ Seeded accounts sign in with email and password; there is no self-registration.
   sessions, and attaches `req.user`. Logout really ends the session server-side, which a stateless
   JWT cannot do without extra infrastructure.
 - Expired sessions for a user are pruned at that user's next login.
+- Sessions are rotated: if the browser already sent a session cookie when signing in, that session is
+  deleted before the new one is issued, so an old or planted token never survives a sign-in.
 
 **Credential handling.** Unknown email and wrong password return the same `401
 INVALID_CREDENTIALS` message, and an unknown email still performs a bcrypt comparison against a dummy
@@ -137,11 +153,21 @@ shared store.
 **CSRF.** All API routes share one origin with the client, and:
 
 1. `SameSite=Lax` keeps the session cookie off cross-site `POST`/`PATCH`/`PUT`/`DELETE` requests;
-2. `originCheck` rejects state-changing requests whose `Origin` header differs from `APP_ORIGIN`
-   (`403 BAD_ORIGIN`); requests without an `Origin` (non-browser clients) cannot be CSRF and are
-   allowed;
-3. `requireJsonBody` rejects state-changing requests whose body is not JSON (or multipart, for
-   uploads) with `415`, so classic HTML form posts never reach handlers.
+2. `originCheck` rejects a state-changing request with `403 BAD_ORIGIN` when its `Origin` header is
+   not on an explicit allowlist (`ALLOWED_ORIGINS`, computed in `config/env.ts`):
+   - **production:** `APP_ORIGIN` only;
+   - **development and test:** `APP_ORIGIN` (the Vite dev server, which proxies `/api` and keeps the
+     browser's Origin) plus this server's own `http://localhost:PORT` and `http://127.0.0.1:PORT`,
+     so the compiled app served by Express also works locally.
+
+   The list is never derived from the request's `Host` header, because DNS rebinding could make
+   that attacker-controlled. `APP_ORIGIN` is normalized (scheme, host and port only), so a trailing
+   slash cannot break the match. When `Origin` is absent, it rejects the request if the browser sent
+   `Sec-Fetch-Site: cross-site`. Requests with neither header come from non-browser clients, which
+   cannot carry out CSRF, so they are allowed;
+3. `requireJsonBody` rejects a state-changing request with `415` unless its body is JSON. Multipart
+   is accepted only on `/documents/import`, so HTML form posts (urlencoded, text, or multipart to any
+   other route) never reach handlers.
 
 ### Client
 
@@ -429,6 +455,59 @@ The hook is `useImportDocument` in `api/documents.ts`.
 
 After every rejection the test asserts that no document was created. `client/.../upload.test.tsx`
 covers the dialog flow, client-side checks and error display.
+
+## Accessibility
+
+- Every page starts with a **skip link** as its first Tab stop:
+  - on the dashboard, "Skip to content" moves focus to `<main>`;
+  - in the editor, "Skip to document" puts the cursor in the document body.
+- The editor body is a labelled multi-line text box (`role="textbox"`, `aria-multiline`,
+  `aria-readonly` for viewers).
+- The formatting **toolbar** follows the ARIA toolbar pattern:
+  - it is one Tab stop;
+  - ←/→ move between controls, and Home/End jump to the first and last;
+  - the last control used stays the Tab stop;
+  - toggle buttons expose `aria-pressed`, and every control has a label and shows its shortcut in
+    the tooltip.
+- Dialogs use the native `<dialog>`, which traps focus, restores it on close, and closes on Escape.
+- The save status is announced through a polite live region, and errors use `role="alert"`.
+- Visible focus rings are on every interactive element.
+- Dashboard row actions appear on hover or focus only for mouse users on wide screens. On touch
+  devices (no hover) they are always visible.
+- `prefers-reduced-motion` turns off skeleton pulsing and the gap-cursor blink.
+
+## Security review (M6)
+
+A review of the full codebase found the issues below, all fixed in M6. Each has a regression test in
+`server/test/security.test.ts` or `client/src/pages/accessibility.test.tsx`:
+
+| Finding | Fix |
+|---|---|
+| CSP allowed inline styles (needed only for Tiptap's injected `<style>`) | Moved the CSS into the stylesheet; strict policy with explicit directives |
+| API responses could be cached | `Cache-Control: no-store` on `/api` |
+| Multipart bodies were accepted on every route. They are a "simple" cross-site form encoding, and SameSite plus the Origin check already blocked them, but nothing else did | Multipart accepted only on the import route |
+| A browser request with no Origin header was not checked further | Also reject `Sec-Fetch-Site: cross-site` |
+| A session cookie present at sign-in stayed valid | Session rotation at login |
+| Import conversion is CPU-heavy but had no rate limit | 30 imports per user per 15 minutes (`429 TOO_MANY_IMPORTS`) |
+| Only one origin was allowed, so the compiled app on `localhost:3000` was rejected during local verification | Explicit per-environment origin allowlist (production unchanged: `APP_ORIGIN` only) |
+| The editor treated every 403 as revoked access, including `BAD_ORIGIN` | The access banner appears only for `403 FORBIDDEN` and `404 NOT_FOUND`. Other failures show "Couldn't save" with Retry and the server's reason |
+| Express 5 passes listen errors to the `listen` callback, so a taken port logged "listening" and exited with code 0 | Startup errors are reported and exit with code 1 |
+
+Import-specific hardening (actual decompression limits, the HTML sandbox, XML entities) is
+described under *File import*.
+
+**Reviewed and accepted (by design, or out of scope for this version):**
+- **Sharing reveals whether an email has an account.** `PUT …/shares` returns `404 USER_NOT_FOUND`
+  for an unknown email, and only signed-in users can call it. This is standard for document sharing:
+  users need to know why a share failed.
+- **Rate limiters are in memory and per instance.** That is correct for the single Render instance,
+  but scaling out would need a shared store.
+- **The login limit is per IP, not per account.** Very slow, distributed guessing against one account
+  is not throttled. There is no self-registration, and the demo passwords are chosen at deploy time.
+- **Sessions last 7 days without sliding renewal, and are not bound to an IP or device.**
+  Sign-out deletes the session server-side.
+- **The cookie name has no `__Host-` prefix.** The prefix requires `Secure`, which local HTTP
+  development cannot use. `Path=/`, no `Domain`, and `Secure` in production give the same scoping.
 
 ## Planned components
 

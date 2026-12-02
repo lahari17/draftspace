@@ -27,21 +27,35 @@ export function createApp() {
   app.use(
     helmet({
       contentSecurityPolicy: {
+        useDefaults: false,
         directives: {
           defaultSrc: ["'self'"],
-          // The editor (ProseMirror) sets inline style attributes.
-          styleSrc: ["'self'", "'unsafe-inline'"],
+          scriptSrc: ["'self'"],
+          scriptSrcAttr: ["'none'"],
+          // No 'unsafe-inline': all CSS ships in the built stylesheet (Tiptap's injected <style> is
+          // disabled), and ProseMirror only sets styles through the CSSOM, which CSP permits.
+          styleSrc: ["'self'"],
           imgSrc: ["'self'", 'data:'],
+          fontSrc: ["'self'"],
+          connectSrc: ["'self'"],
           objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
           frameAncestors: ["'none'"],
+          ...(env.NODE_ENV === 'production' && { upgradeInsecureRequests: [] }),
         },
       },
     }),
   );
 
   const api = express.Router();
-  api.use(originCheck(env.APP_ORIGIN));
-  api.use(requireJsonBody);
+  // API responses contain private document data: never store them in browser or proxy caches.
+  api.use((_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+  api.use(originCheck(env.ALLOWED_ORIGINS));
+  api.use(requireJsonBody({ multipartPaths: ['/documents/import'] }));
   api.use(express.json({ limit: '2mb' }));
   api.use(cookieParser());
 

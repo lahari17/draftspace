@@ -2,9 +2,9 @@
 
 A lightweight collaborative document editor: create, edit, upload and share rich-text documents.
 
-> **Status:** milestone M5 (file import). Sign in, create, import, edit, autosave and reopen rich-text
-> documents, and share them with other users as viewers or editors. Deployment (M7) arrives in a
-> later milestone — this README is updated as each one lands.
+> **Status:** milestone M6 (accessibility and security hardening). Sign in, create, import, edit,
+> autosave and reopen rich-text documents, and share them with other users as viewers or editors.
+> Deployment (M7) arrives in the next milestone. This README is updated as each one lands.
 
 ## Features (so far)
 
@@ -29,7 +29,10 @@ A lightweight collaborative document editor: create, edit, upload and share rich
   into a new document you own, then opens it. Drag and drop or choose a file. Headings (levels 1–3),
   bold, italic, underline, strikethrough and bulleted/numbered lists are kept. Images are dropped,
   and tables, links and level 4–6 headings become plain text; the confirmation message says when that
-  happened. The original file is not stored.
+  happened. The original file is not stored. Each user can import up to 30 files per 15 minutes.
+- **Keyboard and screen readers** — a skip link on every page. In the formatting toolbar, Tab
+  reaches it once and ←/→ move between controls. Dialogs close with Escape and return focus. Save
+  status and errors are announced. Reduced-motion preferences are respected.
 
 To try sharing locally, sign in as alice, share a document with `bob@draftspace.test`, then sign in as
 bob (for example in a private window) and open *Shared with Me*.
@@ -143,8 +146,30 @@ few seconds, check that nothing else is using port 3000 (an earlier server that 
 Get-NetTCPConnection -LocalPort 3000 -State Listen | Select-Object OwningProcess
 ```
 
+If port 3000 is taken, the server now exits with "Port 3000 is already in use". Either stop the other
+process, or run the API on another port and point the Vite proxy at it:
+
+```powershell
+# terminal 1
+$env:PORT="3200"; npm run dev:server
+# terminal 2
+$env:API_PROXY_TARGET="http://localhost:3200"; npm run dev:client
+```
+
 If `tsx watch` misbehaves on your machine, the API can also be started without file watching:
 `npx tsx src/index.ts` from the `server` directory (restart it manually after changes).
+
+### Running the compiled app locally
+
+```bash
+npm run build
+cd server && node dist/index.js     # or PORT=3100 node dist/index.js
+```
+
+Open **http://localhost:3000** (or the port you chose). With `NODE_ENV=development` the server
+accepts requests from its own `http://localhost:PORT` and `http://127.0.0.1:PORT` as well as
+`APP_ORIGIN`. To run it locally with `NODE_ENV=production`, set `APP_ORIGIN` to the URL you open
+(for example `http://localhost:3000`), because production accepts only `APP_ORIGIN`.
 
 ### Demo accounts
 
@@ -213,7 +238,8 @@ Environment variables are validated at startup; the server exits with a clear me
 | `NODE_ENV` | no | `development` | `development`, `test` or `production` |
 | `APP_ENV` | no | value of `NODE_ENV` | Which database environment this process targets |
 | `PORT` | no | `3000` | HTTP port |
-| `APP_ORIGIN` | in production | `http://localhost:5173` | Public origin of the app |
+| `APP_ORIGIN` | in production | `http://localhost:5173` | Public origin of the app. In production it is the only origin allowed to make state-changing requests. In development and test, `http://localhost:PORT` and `http://127.0.0.1:PORT` are also allowed |
+| `API_PROXY_TARGET` | no | `http://localhost:3000` | Client dev server only: where Vite proxies `/api` |
 | `SEED_USER_PASSWORD` | for seeding | — | Password given to the demo accounts |
 
 Templates: [server/.env.example](server/.env.example) (development) and

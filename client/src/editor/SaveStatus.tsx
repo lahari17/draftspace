@@ -6,11 +6,13 @@ import type { SaveStatus as Status } from './autosave';
 interface SaveStatusProps {
   status: Status;
   lastSavedAt: Date | null;
+  /** Server explanation for a failed save, shown as a tooltip and to screen readers. */
+  errorMessage?: string;
   onRetry: () => void;
 }
 
 /** Compact save indicator for the editor header. Announced politely to screen readers. */
-export function SaveStatus({ status, lastSavedAt, onRetry }: SaveStatusProps) {
+export function SaveStatus({ status, lastSavedAt, errorMessage, onRetry }: SaveStatusProps) {
   return (
     <div aria-live="polite" className="flex items-center gap-1.5 text-sm whitespace-nowrap">
       {status === 'saved' && (
@@ -27,9 +29,10 @@ export function SaveStatus({ status, lastSavedAt, onRetry }: SaveStatusProps) {
         </span>
       )}
       {status === 'error' && (
-        <span className="flex items-center gap-1.5 text-red-700">
+        <span className="flex items-center gap-1.5 text-red-700" title={errorMessage}>
           <AlertIcon className="h-4 w-4" />
           Couldn’t save
+          {errorMessage && <span className="sr-only">: {errorMessage}</span>}
           <button
             type="button"
             onClick={onRetry}

@@ -4,7 +4,18 @@ import { prisma } from './db.js';
 
 const app = createApp();
 
-const server = app.listen(env.PORT, () => {
+// Express 5 passes listen errors (e.g. EADDRINUSE) to this callback; fail loudly instead of
+// reporting success and exiting with code 0.
+const server = app.listen(env.PORT, (error?: Error) => {
+  if (error) {
+    const inUse = (error as NodeJS.ErrnoException).code === 'EADDRINUSE';
+    console.error(
+      inUse
+        ? `Port ${env.PORT} is already in use. Stop the other process or set PORT to a free port.`
+        : `Failed to start the server: ${error.message}`,
+    );
+    process.exit(1);
+  }
   console.log(`DraftSpace server listening on http://localhost:${env.PORT} (${env.NODE_ENV})`);
 });
 

@@ -1,5 +1,5 @@
 import { useEditorState, type Editor } from '@tiptap/react';
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import {
   BoldIcon,
   BulletListIcon,
@@ -72,6 +72,39 @@ export function Toolbar({ editor }: { editor: Editor }) {
     }),
   });
 
+  // ARIA toolbar pattern: the toolbar is a single Tab stop and arrow keys move between its controls
+  // (roving tabindex). The most recently focused control stays the Tab stop while it is enabled.
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const lastFocused = useRef<HTMLElement | null>(null);
+  const items = () =>
+    Array.from(toolbarRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled)') ?? []);
+  const setTabStop = (target: HTMLElement | undefined) => {
+    // Includes disabled controls, so one that becomes enabled never arrives as a stale Tab stop.
+    for (const el of toolbarRef.current?.querySelectorAll<HTMLElement>('button, select') ?? []) {
+      el.tabIndex = el === target ? 0 : -1;
+    }
+  };
+  useLayoutEffect(() => {
+    // Runs after every render, since enabling/disabling Undo and Redo changes the item list.
+    const list = items();
+    setTabStop(lastFocused.current && list.includes(lastFocused.current) ? lastFocused.current : list[0]);
+  });
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const list = items();
+    const index = list.indexOf(event.target as HTMLElement);
+    if (index === -1) return;
+    event.preventDefault(); // also stops Left/Right from changing the Text style select's value
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? list.length - 1
+          : (index + (event.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length;
+    list[next]?.focus();
+  };
+
   const setBlock = (value: BlockType) => {
     const chain = editor.chain().focus();
     if (value === 'paragraph') chain.setParagraph().run();
@@ -79,7 +112,19 @@ export function Toolbar({ editor }: { editor: Editor }) {
   };
 
   return (
-    <div role="toolbar" aria-label="Formatting" className="flex flex-wrap items-center gap-0.5">
+    <div
+      ref={toolbarRef}
+      role="toolbar"
+      aria-label="Formatting"
+      aria-orientation="horizontal"
+      onKeyDown={handleKeyDown}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) return;
+        lastFocused.current = event.target;
+        setTabStop(event.target);
+      }}
+      className="flex flex-wrap items-center gap-0.5"
+    >
       <ToolbarButton label="Undo" shortcut={`${MOD}Z`} disabled={!state.canUndo} onClick={() => editor.chain().focus().undo().run()}>
         <UndoIcon />
       </ToolbarButton>

@@ -9,7 +9,8 @@ export default defineConfig({
     strictPort: true,
     // In development the API runs separately; proxy it so the browser sees a single origin.
     proxy: {
-      '/api': { target: 'http://localhost:3000', changeOrigin: false },
+      // API_PROXY_TARGET lets the API run on another port (e.g. when 3000 is taken).
+      '/api': { target: process.env.API_PROXY_TARGET ?? 'http://localhost:3000', changeOrigin: false },
     },
   },
   build: {

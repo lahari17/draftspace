@@ -206,4 +206,39 @@ describe('shared documents for collaborators', () => {
 
     expect((await screen.findByRole('alert')).textContent).toContain('edit access to this document was removed');
   });
+
+  async function saveAndFailWith(status: number, error: { code: string; message: string }) {
+    mockApi({
+      'GET /api/auth/me': ok({ user: BOB }),
+      'GET /api/documents/d1': ok({ document: detail({ myRole: 'editor' }) }),
+      'PATCH /api/documents/d1': () => ({ status, body: { error } }),
+    });
+    const user = userEvent.setup();
+    renderApp('/documents/d1');
+    const content = await screen.findByLabelText('Document content');
+    await user.click(content.querySelector('p')!);
+    await user.selectOptions(screen.getByLabelText('Text style'), 'h1');
+    await user.keyboard('{Control>}s{/Control}');
+    await screen.findByText(/Couldn’t save|Not saved/, undefined, { timeout: 5000 }).catch(() => undefined);
+  }
+
+  it('warns an editor who was downgraded to viewer (403 FORBIDDEN)', async () => {
+    await saveAndFailWith(403, { code: 'FORBIDDEN', message: 'You have view-only access to this document' });
+    expect((await screen.findByRole('alert')).textContent).toContain('edit access to this document was removed');
+  });
+
+  it('treats other 403s (e.g. a rejected cross-origin request) as a retryable save error, not lost access', async () => {
+    await saveAndFailWith(403, { code: 'BAD_ORIGIN', message: 'Cross-origin request rejected' });
+    expect(await screen.findByText('Couldn’t save')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(screen.getByText(': Cross-origin request rejected')).toBeTruthy(); // explained to screen readers
+    expect(screen.queryByText(/edit access to this document was removed/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reload document' })).toBeNull();
+  });
+
+  it('treats server errors as a retryable save error, not lost access', async () => {
+    await saveAndFailWith(500, { code: 'INTERNAL', message: 'Something went wrong. Please try again.' });
+    expect(await screen.findByText('Couldn’t save')).toBeTruthy();
+    expect(screen.queryByText(/edit access to this document was removed/)).toBeNull();
+  });
 });

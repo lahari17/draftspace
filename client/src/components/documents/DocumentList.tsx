@@ -33,7 +33,7 @@ function RowAction({
       onClick={onClick}
       aria-label={label}
       title={label.split(' “')[0]}
-      className={`rounded-md p-2 text-slate-500 focus-visible:outline-2 focus-visible:outline-blue-600 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 ${
+      className={`row-action rounded-md p-2 text-slate-500 focus-visible:outline-2 focus-visible:outline-blue-600 ${
         danger ? 'hover:bg-red-50 hover:text-red-700' : 'hover:bg-slate-200 hover:text-slate-900'
       }`}
     >
@@ -139,10 +139,10 @@ export function DocumentListSkeleton() {
     <div role="status" aria-label="Loading documents" className="rounded-xl border border-slate-200 bg-white shadow-sm">
       {Array.from({ length: 4 }, (_, i) => (
         <div key={i} className="flex items-center gap-3 border-b border-slate-100 px-4 py-3 last:border-0">
-          <div className="h-9 w-9 animate-pulse rounded-lg bg-slate-200" />
+          <div className="h-9 w-9 animate-pulse motion-reduce:animate-none rounded-lg bg-slate-200" />
           <div className="flex-1 space-y-2">
-            <div className="h-3.5 w-1/3 animate-pulse rounded bg-slate-200" />
-            <div className="h-3 w-1/5 animate-pulse rounded bg-slate-100" />
+            <div className="h-3.5 w-1/3 animate-pulse motion-reduce:animate-none rounded bg-slate-200" />
+            <div className="h-3 w-1/5 animate-pulse motion-reduce:animate-none rounded bg-slate-100" />
           </div>
         </div>
       ))}

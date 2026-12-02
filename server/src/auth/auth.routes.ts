@@ -31,6 +31,9 @@ export function authRouter() {
   router.post('/login', loginLimiter, async (req, res) => {
     const { email, password } = loginSchema.parse(req.body ?? {});
     const user = await authenticate(email, password);
+    // Rotate: a session cookie the browser already held is invalidated, never reused or left behind.
+    const previous: unknown = req.cookies?.[SESSION_COOKIE];
+    if (typeof previous === 'string' && previous) await deleteSession(previous);
     const token = await createSession(user.id);
     res.cookie(SESSION_COOKIE, token, cookieOptions);
     res.json({ user });

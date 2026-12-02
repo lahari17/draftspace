@@ -24,6 +24,15 @@ export class ApiError extends Error {
 export const isApiError = (err: unknown, status?: number): err is ApiError =>
   err instanceof ApiError && (status === undefined || err.status === status);
 
+/**
+ * True only when the server says the user lacks access to a document: 403 FORBIDDEN (role too low)
+ * or 404 NOT_FOUND (no access, or deleted). Other 403s, such as BAD_ORIGIN from the CSRF check, are
+ * request problems, not permission changes.
+ */
+export const isDocumentAccessError = (err: unknown): err is ApiError =>
+  isApiError(err) &&
+  ((err.status === 403 && err.code === 'FORBIDDEN') || (err.status === 404 && err.code === 'NOT_FOUND'));
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;

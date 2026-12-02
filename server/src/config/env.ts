@@ -4,6 +4,18 @@ import { z } from 'zod';
 
 const envName = z.enum(['development', 'test', 'production']);
 
+/**
+ * Origins allowed to make state-changing API requests (see originCheck). An explicit list, never
+ * derived from the request's Host header (which DNS rebinding can make attacker-controlled).
+ * - production: only APP_ORIGIN, the public URL the app is served from.
+ * - development/test: APP_ORIGIN (the Vite dev server, which proxies /api) plus this server's
+ *   own local origin, so the compiled app served by Express (http://localhost:PORT) also works.
+ */
+function allowedOrigins(nodeEnv: z.infer<typeof envName>, appOrigin: string, port: number): string[] {
+  if (nodeEnv === 'production') return [appOrigin];
+  return [...new Set([appOrigin, `http://localhost:${port}`, `http://127.0.0.1:${port}`])];
+}
+
 const envSchema = z
   .object({
     NODE_ENV: envName.default('development'),
@@ -17,12 +29,17 @@ const envSchema = z
       .string({ error: 'DATABASE_URL is required' })
       .regex(/^postgres(ql)?:\/\//, 'DATABASE_URL must be a postgresql:// connection string'),
   })
-  .transform((raw) => ({
-    ...raw,
-    APP_ENV: raw.APP_ENV ?? raw.NODE_ENV,
-    APP_ORIGIN: raw.APP_ORIGIN ?? 'http://localhost:5173',
-    APP_ORIGIN_SET: raw.APP_ORIGIN !== undefined,
-  }))
+  .transform((raw) => {
+    // Normalized (scheme://host[:port], no path or trailing slash) to match browser Origin headers.
+    const appOrigin = new URL(raw.APP_ORIGIN ?? 'http://localhost:5173').origin;
+    return {
+      ...raw,
+      APP_ENV: raw.APP_ENV ?? raw.NODE_ENV,
+      APP_ORIGIN: appOrigin,
+      APP_ORIGIN_SET: raw.APP_ORIGIN !== undefined,
+      ALLOWED_ORIGINS: allowedOrigins(raw.NODE_ENV, appOrigin, raw.PORT),
+    };
+  })
   .superRefine((cfg, ctx) => {
     if (cfg.NODE_ENV === 'production' && !cfg.APP_ORIGIN_SET) {
       ctx.addIssue({ code: 'custom', path: ['APP_ORIGIN'], message: 'APP_ORIGIN is required in production' });

@@ -1,6 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { mockApi } from '../test/mockApi';
-import { ApiError, apiFetch } from './client';
+import { ApiError, apiFetch, isDocumentAccessError } from './client';
+
+describe('isDocumentAccessError', () => {
+  it('matches only permission responses, not other 403s', () => {
+    expect(isDocumentAccessError(new ApiError(403, 'FORBIDDEN', 'View only'))).toBe(true);
+    expect(isDocumentAccessError(new ApiError(404, 'NOT_FOUND', 'Document not found'))).toBe(true);
+    expect(isDocumentAccessError(new ApiError(403, 'BAD_ORIGIN', 'Cross-origin request rejected'))).toBe(false);
+    expect(isDocumentAccessError(new ApiError(404, 'HTTP_ERROR', 'Request failed (404)'))).toBe(false);
+    expect(isDocumentAccessError(new ApiError(500, 'INTERNAL', 'Oops'))).toBe(false);
+    expect(isDocumentAccessError(new Error('x'))).toBe(false);
+  });
+});
 
 describe('apiFetch', () => {
   it('sends JSON and returns the parsed body', async () => {
