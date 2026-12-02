@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+
+# Environment files (secrets). Only the *.example templates are committed.
+.env
+.env.*
+!.env.example
+!.env.test.example
+
+# Prisma generated client
+server/src/generated/

@@ -1,0 +1,46 @@
+import path from 'node:path';
+import { config as loadDotenv } from 'dotenv';
+import { z } from 'zod';
+
+const envName = z.enum(['development', 'test', 'production']);
+
+const envSchema = z
+  .object({
+    NODE_ENV: envName.default('development'),
+    /** Which database environment this process targets. Defaults to NODE_ENV. */
+    APP_ENV: envName.optional(),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    /** Public origin of the app; used for Origin checks on mutating requests. */
+    APP_ORIGIN: z.url().optional(),
+  })
+  .transform((raw) => ({
+    ...raw,
+    APP_ENV: raw.APP_ENV ?? raw.NODE_ENV,
+    APP_ORIGIN: raw.APP_ORIGIN ?? 'http://localhost:5173',
+    APP_ORIGIN_SET: raw.APP_ORIGIN !== undefined,
+  }))
+  .superRefine((cfg, ctx) => {
+    if (cfg.NODE_ENV === 'production' && !cfg.APP_ORIGIN_SET) {
+      ctx.addIssue({ code: 'custom', path: ['APP_ORIGIN'], message: 'APP_ORIGIN is required in production' });
+    }
+  });
+
+export type Env = z.infer<typeof envSchema>;
+
+/** Parse and validate configuration from an environment-like object. Throws on invalid config. */
+export function loadEnv(source: NodeJS.ProcessEnv): Env {
+  const result = envSchema.safeParse(source);
+  if (!result.success) {
+    const details = result.error.issues.map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`).join('\n');
+    throw new Error(`Invalid environment configuration:\n${details}`);
+  }
+  return result.data;
+}
+
+// Load server/.env for local development. Tests load .env.test explicitly instead, and
+// production supplies real environment variables (dotenv never overrides existing ones).
+if (process.env.NODE_ENV !== 'test') {
+  loadDotenv({ path: path.resolve(import.meta.dirname, '../../.env'), quiet: true });
+}
+
+export const env: Env = loadEnv(process.env);
