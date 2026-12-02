@@ -1,8 +1,8 @@
 /**
  * Idempotent seed: demo users plus one shared welcome document.
  *
- *   npm run db:seed          (development; reads server/.env)
- *   npm run db:seed:prod     (production; requires APP_ENV=production and ALLOW_PROD_SEED=true)
+ *   npm run db:seed          (development; reads server/.env; localhost databases only)
+ *   npm run db:seed:prod     (production; never reads server/.env; see resolveSeedConfig)
  *
  * Re-running is safe: users are upserted (password re-applied), the welcome document is only
  * created if missing, and shares are upserted.
@@ -88,18 +88,55 @@ export async function seedDatabase(prisma: PrismaClient, password: string) {
   return { users: users.length, welcomeDocumentId: welcome.id };
 }
 
-async function main() {
-  loadDotenv({ path: '.env', quiet: true }); // never overrides variables already set
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+export const MIN_PROD_PASSWORD_LENGTH = 12;
 
-  const appEnv = process.env.APP_ENV ?? process.env.NODE_ENV ?? 'development';
-  if (appEnv === 'test') throw new Error('Refusing to seed: tests manage their own data.');
-  if (appEnv === 'production' && process.env.ALLOW_PROD_SEED !== 'true') {
-    throw new Error('Refusing to seed production without ALLOW_PROD_SEED=true.');
-  }
-  const url = process.env.DATABASE_URL;
-  const password = process.env.SEED_USER_PASSWORD;
+export interface SeedConfig {
+  appEnv: 'development' | 'production';
+  url: string;
+  password: string;
+}
+
+/**
+ * Decides whether and where to seed. Pure (no I/O) so the guards can be unit-tested.
+ *
+ * - `--production` (npm run db:seed:prod): server/.env is NOT read, so every value must be set
+ *   explicitly in the shell; nothing can silently fall back to development settings. Requires
+ *   APP_ENV=production, ALLOW_PROD_SEED=true, a non-local DATABASE_URL and a strong password.
+ * - otherwise (npm run db:seed): development only, and only against a localhost database.
+ */
+export function resolveSeedConfig(args: readonly string[], env: NodeJS.ProcessEnv): SeedConfig {
+  const production = args.includes('--production');
+  const url = env.DATABASE_URL;
+  const password = env.SEED_USER_PASSWORD;
+  const appEnv = env.APP_ENV ?? env.NODE_ENV ?? 'development';
   if (!url) throw new Error('DATABASE_URL is not set');
   if (!password) throw new Error('SEED_USER_PASSWORD is not set');
+  const host = new URL(url).hostname;
+
+  if (production) {
+    if (env.APP_ENV !== 'production') throw new Error('Refusing to seed: --production requires APP_ENV=production.');
+    if (env.ALLOW_PROD_SEED !== 'true') throw new Error('Refusing to seed production without ALLOW_PROD_SEED=true.');
+    if (LOCAL_HOSTS.has(host)) throw new Error('Refusing to seed: --production points at a local database.');
+    if (password.length < MIN_PROD_PASSWORD_LENGTH) {
+      throw new Error(`SEED_USER_PASSWORD must be at least ${MIN_PROD_PASSWORD_LENGTH} characters for production.`);
+    }
+    return { appEnv: 'production', url, password };
+  }
+
+  if (appEnv === 'test') throw new Error('Refusing to seed: tests manage their own data.');
+  if (appEnv === 'production') throw new Error('Refusing to seed production this way: use npm run db:seed:prod.');
+  if (!LOCAL_HOSTS.has(host)) {
+    throw new Error(`Refusing to seed a non-local database (${host}) as development: use npm run db:seed:prod.`);
+  }
+  return { appEnv: 'development', url, password };
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  // Development reads server/.env (never overriding variables already set). Production never does.
+  if (!args.includes('--production')) loadDotenv({ path: '.env', quiet: true });
+  const { appEnv, url, password } = resolveSeedConfig(args, process.env);
 
   const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
   try {

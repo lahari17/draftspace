@@ -24,25 +24,34 @@ const envSchema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     /** Public origin of the app; used for Origin checks on mutating requests. */
     APP_ORIGIN: z.url().optional(),
+    /** Set automatically by Render (https://<service>.onrender.com); the production fallback for APP_ORIGIN. */
+    RENDER_EXTERNAL_URL: z.url().optional(),
     /** Runtime database connection (Neon: the pooled connection string). */
     DATABASE_URL: z
       .string({ error: 'DATABASE_URL is required' })
       .regex(/^postgres(ql)?:\/\//, 'DATABASE_URL must be a postgresql:// connection string'),
   })
   .transform((raw) => {
+    // An explicit APP_ORIGIN wins (e.g. a custom domain). In production on Render, the service's own
+    // public URL is used when APP_ORIGIN is not set.
+    const configured = raw.APP_ORIGIN ?? (raw.NODE_ENV === 'production' ? raw.RENDER_EXTERNAL_URL : undefined);
     // Normalized (scheme://host[:port], no path or trailing slash) to match browser Origin headers.
-    const appOrigin = new URL(raw.APP_ORIGIN ?? 'http://localhost:5173').origin;
+    const appOrigin = new URL(configured ?? 'http://localhost:5173').origin;
     return {
       ...raw,
       APP_ENV: raw.APP_ENV ?? raw.NODE_ENV,
       APP_ORIGIN: appOrigin,
-      APP_ORIGIN_SET: raw.APP_ORIGIN !== undefined,
+      APP_ORIGIN_SET: configured !== undefined,
       ALLOWED_ORIGINS: allowedOrigins(raw.NODE_ENV, appOrigin, raw.PORT),
     };
   })
   .superRefine((cfg, ctx) => {
     if (cfg.NODE_ENV === 'production' && !cfg.APP_ORIGIN_SET) {
-      ctx.addIssue({ code: 'custom', path: ['APP_ORIGIN'], message: 'APP_ORIGIN is required in production' });
+      ctx.addIssue({
+        code: 'custom',
+        path: ['APP_ORIGIN'],
+        message: 'APP_ORIGIN is required in production (or RENDER_EXTERNAL_URL, which Render sets automatically)',
+      });
     }
   });
 

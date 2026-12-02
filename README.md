@@ -2,9 +2,9 @@
 
 A lightweight collaborative document editor: create, edit, upload and share rich-text documents.
 
-> **Status:** milestone M6 (accessibility and security hardening). Sign in, create, import, edit,
-> autosave and reopen rich-text documents, and share them with other users as viewers or editors.
-> Deployment (M7) arrives in the next milestone. This README is updated as each one lands.
+> **Status:** milestone M7 (deployment). The app is feature-complete: sign in, create, import, edit,
+> autosave and reopen rich-text documents, and share them as viewer or editor. Deployment to Render
+> and Neon is described under [Deployment](#deployment-render--neon).
 
 ## Features (so far)
 
@@ -203,7 +203,7 @@ Database (`npm run <script> -w server`):
 | `db:migrate` | `prisma migrate dev` — create/apply migrations on the **local dev** database only |
 | `db:deploy` | `prisma migrate deploy` — apply existing migrations (non-destructive) |
 | `db:seed` | Seed demo data into the development database |
-| `db:seed:prod` | Seed production (requires `APP_ENV=production` and `ALLOW_PROD_SEED=true`) |
+| `db:seed:prod` | Seed production. Never reads `server/.env`; requires `APP_ENV=production`, `ALLOW_PROD_SEED=true`, a non-local `DATABASE_URL` and a password of 12+ characters |
 | `db:generate` | Regenerate the Prisma client |
 | `db:studio` | Open Prisma Studio against the development database |
 
@@ -237,7 +237,8 @@ Environment variables are validated at startup; the server exits with a clear me
 | `DIRECT_URL` | for migrations | — | Direct connection used by Prisma Migrate (local: same as `DATABASE_URL`) |
 | `NODE_ENV` | no | `development` | `development`, `test` or `production` |
 | `APP_ENV` | no | value of `NODE_ENV` | Which database environment this process targets |
-| `PORT` | no | `3000` | HTTP port |
+| `PORT` | no | `3000` | HTTP port (Render sets this automatically) |
+| `RENDER_EXTERNAL_URL` | no | — | Set automatically by Render; used as `APP_ORIGIN` in production when `APP_ORIGIN` is not set |
 | `APP_ORIGIN` | in production | `http://localhost:5173` | Public origin of the app. In production it is the only origin allowed to make state-changing requests. In development and test, `http://localhost:PORT` and `http://127.0.0.1:PORT` are also allowed |
 | `API_PROXY_TARGET` | no | `http://localhost:3000` | Client dev server only: where Vite proxies `/api` |
 | `SEED_USER_PASSWORD` | for seeding | — | Password given to the demo accounts |
@@ -245,4 +246,125 @@ Environment variables are validated at startup; the server exits with a clear me
 Templates: [server/.env.example](server/.env.example) (development) and
 [server/.env.test.example](server/.env.test.example) (tests).
 
-Production deployment (Render + Neon) instructions are added in milestone M7.
+## Deployment (Render + Neon)
+
+Production is one Render **web service** (native Node.js runtime, no Docker), defined in
+[render.yaml](render.yaml), and a **Neon** PostgreSQL database. The service builds the client and
+server, applies migrations at start, and serves the API and the client from one origin.
+
+| Step | Who | Where |
+|---|---|---|
+| 1. Push the repository to GitHub | you | GitHub |
+| 2. Create the production database | you | Neon console |
+| 3. Create the web service from the Blueprint and enter the database URLs | you | Render dashboard |
+| 4. First deploy: build, migrate and start, checked through the logs and `/api/health` | Render (you watch) | Render dashboard |
+| 5. Seed the demo accounts, once | you | your machine |
+| 6. Smoke test on the public URL | you, with me | browser |
+
+Secrets never go into the repository, chat or local `.env` files. The Neon URLs live only in
+Render's environment settings and, during seeding, in one temporary shell.
+
+### 1. GitHub
+
+1. Create an **empty** repository on GitHub, for example `draftspace`. Private is fine; Render can
+   read private repositories once you grant access. Do not add a README, license or `.gitignore`,
+   because the repository already has them.
+2. From the project folder:
+   ```powershell
+   git remote add origin https://github.com/<your-account>/draftspace.git
+   git push -u origin main
+   ```
+3. On GitHub, check that **no** `.env` file, `node_modules`, `dist` or `server/src/generated` folder
+   was pushed (they are gitignored).
+
+### 2. Neon (production database)
+
+1. Sign in at <https://console.neon.tech> and create a project named `draftspace`:
+   - **Postgres version:** 17, to match local development.
+   - **Region:** AWS US East 2 (Ohio), the same region as the Render service in `render.yaml`.
+2. Create a database named `draftspace_prod` (Branches → main → Databases). Use the project's
+   default role, or create a dedicated role for the app.
+3. Open **Connect**, select database `draftspace_prod`, and copy two connection strings:
+   - **Pooled.** Connection pooling is on, and the host contains `-pooler`. This becomes
+     `DATABASE_URL`.
+   - **Direct.** Connection pooling is off. This becomes `DIRECT_URL`, which Prisma Migrate uses.
+
+   Both include `sslmode=require`. Keep them somewhere private until step 3, and don't put them in
+   any file in this repository.
+
+### 3. Render (web service)
+
+1. Sign in at <https://dashboard.render.com> and connect your GitHub account, giving access to the
+   repository.
+2. Choose **New → Blueprint**, select the repository and branch `main`. Render reads `render.yaml`
+   and proposes a web service named `draftspace` (free plan, Ohio).
+3. When asked for the values marked `sync: false`, paste:
+   - `DATABASE_URL`: the Neon **pooled** string;
+   - `DIRECT_URL`: the Neon **direct** string.
+
+   `NODE_ENV`, `APP_ENV` and `NODE_VERSION` are already set by the Blueprint. `APP_ORIGIN` is
+   optional: the server uses `RENDER_EXTERNAL_URL` (`https://<service>.onrender.com`), which Render
+   sets automatically. Set `APP_ORIGIN` only if you add a custom domain.
+4. Apply the Blueprint. Render then runs the deploy, which is step 4.
+
+### 4. First deploy (automatic)
+
+| Phase | Command | What to look for in the Render logs |
+|---|---|---|
+| Build | `npm ci --include=dev && npm run build` | `✓ built`, then `Generated Prisma Client` |
+| Start | `npm run start:prod`, i.e. `prisma migrate deploy && node dist/index.js` | `Applying migration 20261202035942_init`, then `DraftSpace server listening … (production)` |
+| Health | `GET /api/health` | Render marks the service **Live** |
+
+After it's live, open `https://<service>.onrender.com/api/health`. It should return
+`{"status":"ok","database":"ok"}`.
+
+Every later deploy runs `prisma migrate deploy` again. It applies only new migrations and never
+drops data. If a migration fails, the service does not start and the previous deploy keeps
+serving.
+
+### 5. Seed the demo accounts (once, from your machine)
+
+Use a **new PowerShell window** so the production values exist only in that session. Use the
+Neon **direct** string, and choose a strong demo password of at least 12 characters:
+
+```powershell
+cd <path-to>\draftspace
+$env:APP_ENV = "production"
+$env:ALLOW_PROD_SEED = "true"
+$env:DATABASE_URL = "<Neon direct connection string>"
+$env:SEED_USER_PASSWORD = "<demo password, 12+ characters>"
+npm run db:seed:prod -w server
+exit
+```
+
+Expected output: `Seeded 3 users and the welcome document on database "draftspace_prod" (production).`
+
+`db:seed:prod` never reads `server/.env`, so nothing can fall back to development settings. It
+refuses to run unless `APP_ENV=production`, `ALLOW_PROD_SEED=true`, the database is not local and
+the password is long enough. Re-running it is safe: it updates the same three users and the
+welcome document.
+
+### 6. Smoke test (public URL)
+
+1. Open `https://<service>.onrender.com`. The first request after the service has been idle can
+   take about a minute (free-plan cold start).
+2. Sign in as **alice** and open the browser console: there should be no CSP or other errors.
+3. Create a document and apply bold, italic, underline, H1–H3 and both list types. Wait for
+   *All changes saved*, then reload: the formatting should still be there.
+4. Import one `.txt`, one `.md` and one `.docx` file.
+5. Share a document with bob as **Viewer** and with carol as **Editor**.
+6. In a private window, sign in as **bob**: the document is read-only. As **carol**, edits save.
+7. Edit the same document in two tabs: the stale tab shows the conflict banner.
+8. Remove bob's access: bob's next attempt to open the document shows *Document not found*.
+9. Sign out, press Back: no document content is shown from the cache.
+
+### Free-tier notes
+
+- **Render free web services** spin down after about 15 minutes idle; the next request waits for a
+  cold start. Each start also runs `prisma migrate deploy`, which takes about a second when nothing
+  is pending.
+- **Neon free compute** suspends when idle and resumes on the next connection. The first query
+  after a pause is slower, and `/api/health` can briefly report the database as unreachable while
+  it wakes.
+- **Rate limits** (login, imports) are held in memory, so they reset on restart and apply per
+  instance.

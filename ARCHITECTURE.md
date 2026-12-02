@@ -509,6 +509,50 @@ described under *File import*.
 - **The cookie name has no `__Host-` prefix.** The prefix requires `Secure`, which local HTTP
   development cannot use. `Path=/`, no `Domain`, and `Secure` in production give the same scoping.
 
-## Planned components
+## Deployment
 
-Deployment (M7) will be documented here when it is implemented.
+```
+GitHub (main) ──push──> Render web service "draftspace" (Node 24, free plan, Ohio)
+                          build:  npm ci --include=dev && npm run build
+                          start:  prisma migrate deploy && node server/dist/index.js
+                          health: GET /api/health
+                                 │ DATABASE_URL (pooled)      │ DIRECT_URL (direct, migrations)
+                                 ▼                            ▼
+                          Neon PostgreSQL 17 — database draftspace_prod (AWS us-east-2)
+```
+
+- **One service, one origin.** Express serves `/api/*` and the built client from `client/dist`, with
+  an SPA fallback. There is no CORS and no cross-site cookies. Render terminates TLS, and the server
+  trusts exactly one proxy hop (`trust proxy 1`), which is Render's guidance. Render appends the
+  client address to `X-Forwarded-For` without stripping incoming values, so trusting more hops would
+  let clients spoof the IP the rate limiter sees.
+- **Blueprint** (`render.yaml`): runtime, region and plan, build and start commands, the health
+  check, and non-secret variables (`NODE_VERSION=24`, `NODE_ENV`, `APP_ENV`). `DATABASE_URL` and
+  `DIRECT_URL` are `sync: false`, so Render asks for them and they never appear in the repository.
+- **Build:** `--include=dev` is required because `NODE_ENV=production` would otherwise make
+  `npm ci` skip TypeScript, Vite and the other build tools. `postinstall` and the server build
+  both run `prisma generate`. The generated client is not committed.
+- **Migrations at start.** `prisma migrate deploy` runs before the server starts. Render's
+  pre-deploy command is a paid feature, which is why this happens at start. The command is
+  idempotent and non-destructive; a failed migration stops the start, so the previous deploy keeps
+  serving. Destructive commands (`migrate dev` and `reset`) are refused outside local development
+  by `prisma.config.ts`.
+- **Origin.** `APP_ORIGIN`, if set, is the only allowed origin in production. Otherwise the server
+  uses `RENDER_EXTERNAL_URL`, which Render sets to `https://<service>.onrender.com`. If neither is
+  present, startup fails.
+- **Connections.** The app uses Neon's pooled endpoint (PgBouncer) through `@prisma/adapter-pg`,
+  with one pool per process. Migrations use the direct endpoint, which Prisma Migrate requires.
+- **Seeding** (`db:seed:prod`) runs once from a developer machine. It has its own guards
+  (`resolveSeedConfig`, unit-tested):
+  - `server/.env` is never read, so a missing variable can't fall back to development values;
+  - it requires `APP_ENV=production` and `ALLOW_PROD_SEED=true`;
+  - the database must not be local;
+  - the password must be at least 12 characters.
+
+  The development seed, in turn, refuses non-local databases.
+- **Verified before deployment** by copying only the files Git would commit (no `.env`, no
+  `node_modules`) into a clean directory. There, the exact Render build command was run with
+  `NODE_ENV=production`, then the start command with production settings against a local
+  database. The checks were: migrations check and server start, `/api/health`, the full workflow
+  (sign in, save, rename, share, import, sign out), the production-only CSP directive
+  `upgrade-insecure-requests`, HSTS, and the `Secure; HttpOnly; SameSite=Lax` session cookie.
