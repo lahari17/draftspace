@@ -40,6 +40,27 @@ export function useCreateDocument() {
   });
 }
 
+export interface ImportResult {
+  document: DocumentDetail;
+  /** Content the importer could not represent (e.g. "Images were not imported."). */
+  notes: string[];
+}
+
+/** Uploads a .txt, .md or .docx file; the server converts it into a new document. */
+export function useImportDocument() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) => {
+      const form = new FormData();
+      // The title field carries the original name, since multipart file names are not reliably UTF-8.
+      form.append('title', file.name.replace(/\.[^.]+$/, '').slice(0, 200));
+      form.append('file', file);
+      return apiFetch<ImportResult>('/documents/import', { method: 'POST', body: form });
+    },
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: documentKeys.lists() }),
+  });
+}
+
 export function useRenameDocument() {
   const queryClient = useQueryClient();
   return useMutation({

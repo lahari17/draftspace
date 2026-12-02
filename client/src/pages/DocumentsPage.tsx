@@ -9,7 +9,8 @@ import { RenameDialog } from '../components/documents/RenameDialog';
 import { LeaveDialog } from '../components/sharing/LeaveDialog';
 import { ShareDialog } from '../components/sharing/ShareDialog';
 import { ErrorState } from '../components/ErrorState';
-import { FileTextIcon, PlusIcon, SearchIcon } from '../components/Icons';
+import { UploadDialog } from '../components/documents/UploadDialog';
+import { FileTextIcon, PlusIcon, SearchIcon, UploadIcon } from '../components/Icons';
 import { useToast } from '../components/Toast';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 
@@ -17,7 +18,7 @@ const COPY = {
   owned: {
     title: 'My Documents',
     emptyTitle: 'No documents yet',
-    emptyBody: 'Create your first document to start writing.',
+    emptyBody: 'Create your first document, or import a .txt, .md or .docx file.',
   },
   shared: {
     title: 'Shared with Me',
@@ -40,6 +41,7 @@ export function DocumentsPage({ scope }: { scope: DocumentScope }) {
   const [deleting, setDeleting] = useState<DocumentSummary | null>(null);
   const [sharing, setSharing] = useState<DocumentSummary | null>(null);
   const [leaving, setLeaving] = useState<DocumentSummary | null>(null);
+  const [uploading, setUploading] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -54,10 +56,16 @@ export function DocumentsPage({ scope }: { scope: DocumentScope }) {
   };
 
   const newButton = scope === 'owned' && (
-    <Button onClick={handleCreate} loading={create.isPending}>
-      {!create.isPending && <PlusIcon />}
-      New document
-    </Button>
+    <div className="flex gap-2">
+      <Button variant="secondary" onClick={() => setUploading(true)}>
+        <UploadIcon />
+        Import file
+      </Button>
+      <Button onClick={handleCreate} loading={create.isPending}>
+        {!create.isPending && <PlusIcon />}
+        New document
+      </Button>
+    </div>
   );
 
   const count = documents.data?.length ?? 0;
@@ -124,6 +132,7 @@ export function DocumentsPage({ scope }: { scope: DocumentScope }) {
       <DeleteDialog document={deleting} onClose={() => setDeleting(null)} />
       <ShareDialog document={sharing} onClose={() => setSharing(null)} />
       <LeaveDialog document={leaving} onClose={() => setLeaving(null)} />
+      {scope === 'owned' && <UploadDialog open={uploading} onClose={() => setUploading(false)} />}
     </section>
   );
 }

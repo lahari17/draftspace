@@ -11,7 +11,8 @@ export function mockApi(handlers: Record<string, Handler>) {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.pathname + input.search : input.url;
     const key = `${init?.method ?? 'GET'} ${url}`;
     const handler = handlers[key];
-    const requestBody = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+    // JSON bodies are parsed; FormData (uploads) is passed through as-is.
+    const requestBody = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : init?.body;
     const { status, body } = handler
       ? handler(requestBody)
       : { status: 404, body: { error: { code: 'NOT_FOUND', message: `No mock for ${key}` } } };

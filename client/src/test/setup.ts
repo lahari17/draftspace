@@ -1,5 +1,9 @@
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
+
+// The editor page is lazy-loaded; the first import of its chunk can exceed the 1 s default when
+// test files run in parallel.
+configure({ asyncUtilTimeout: 5000 });
 
 // jsdom does not implement modal dialogs; emulate the open/close behaviour the app relies on.
 if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal) {

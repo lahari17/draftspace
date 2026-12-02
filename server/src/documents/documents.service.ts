@@ -65,6 +65,16 @@ export async function createDocument(userId: string, title?: string): Promise<Do
   return toDetail(doc, 'owner');
 }
 
+/** Creates a document with existing content (e.g. an import). Content is validated and normalized. */
+export async function createDocumentWithContent(userId: string, title: string, content: unknown): Promise<DocumentDetail> {
+  const normalized = validateDocumentContent(content) as Prisma.InputJsonValue;
+  const doc = await prisma.document.create({
+    data: { title, content: normalized, ownerId: userId },
+    include: { owner: ownerSelect },
+  });
+  return toDetail(doc, 'owner');
+}
+
 export async function getDocument(userId: string, documentId: string): Promise<DocumentDetail> {
   const role = await requireDocumentRole(userId, documentId, 'viewer');
   const doc = await prisma.document.findUnique({ where: { id: documentId }, include: { owner: ownerSelect } });

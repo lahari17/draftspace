@@ -2,9 +2,9 @@
 
 A lightweight collaborative document editor: create, edit, upload and share rich-text documents.
 
-> **Status:** milestone M4 (sharing). Sign in, create, edit, autosave and reopen rich-text documents,
-> and share them with other users as viewers or editors. File upload (M5) and deployment (M7) arrive
-> in later milestones — this README is updated as each one lands.
+> **Status:** milestone M5 (file import). Sign in, create, import, edit, autosave and reopen rich-text
+> documents, and share them with other users as viewers or editors. Deployment (M7) arrives in a
+> later milestone — this README is updated as each one lands.
 
 ## Features (so far)
 
@@ -25,6 +25,11 @@ A lightweight collaborative document editor: create, edit, upload and share rich
 - **Roles** — viewers see a read-only document; editors can edit and rename; only the owner can share
   or delete. Collaborators can **leave** a shared document from *Shared with Me*. Owned documents
   that are shared show "Shared with N" on the dashboard.
+- **Import** — on *My Documents*, **Import file** turns a `.txt`, `.md` or `.docx` file (up to 5 MB)
+  into a new document you own, then opens it. Drag and drop or choose a file. Headings (levels 1–3),
+  bold, italic, underline, strikethrough and bulleted/numbered lists are kept. Images are dropped,
+  and tables, links and level 4–6 headings become plain text; the confirmation message says when that
+  happened. The original file is not stored.
 
 To try sharing locally, sign in as alice, share a document with `bob@draftspace.test`, then sign in as
 bob (for example in a private window) and open *Shared with Me*.

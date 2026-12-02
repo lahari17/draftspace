@@ -304,6 +304,132 @@ separate terminals. An earlier single-command setup using `concurrently` did not
 API on the development machine (Windows), so it was removed in favor of two plain processes; Vite
 proxies `/api` to port 3000 so the browser still sees one origin.
 
+## File import
+
+`POST /api/documents/import` (authenticated, multipart) takes one file in the `file` field and an
+optional `title` field, converts it to editor JSON, and creates a new document owned by the
+uploader. It responds `201 { document, notes }`, where `notes` lists content that could not be
+represented, such as "Images were not imported.".
+
+### Formats
+
+| Format | Why support it | Conversion |
+|---|---|---|
+| `.txt` | Universal; notes and exports from any tool | Blank lines separate paragraphs; single line breaks become hard breaks |
+| `.md` / `.markdown` | Common for developer notes and docs; maps closely to the editor's formatting | `marked` (GFM) → HTML → Tiptap JSON |
+| `.docx` | Most real-world documents come from Word or Google Docs | `mammoth` → HTML → Tiptap JSON |
+
+All three are supported. `.txt` and `.md` are cheap to add. `.docx` costs more because of ZIP parsing
+and mammoth, but it is the most valuable for users. PDF, `.doc`, `.rtf` and `.odt` are out of scope.
+
+Markdown and Word files take the same path. HTML is generated, then `imports/htmlToContent.ts` parses
+it with happy-dom's `DOMParser` and ProseMirror's `DOMParser` for the editor schema. The happy-dom
+window is configured explicitly (`SANDBOX_SETTINGS`) rather than relying on library defaults:
+- JavaScript evaluation is off;
+- scripts, stylesheets, images and iframes are never loaded;
+- all navigation is disabled;
+- a fetch interceptor answers every request with 403 without touching the network.
+
+`DOMParser` documents also never run scripts. Anything the editor schema does not define is dropped,
+including unknown elements, attributes, styles and event handlers, so the schema acts as the
+sanitizer. The result then passes through the same `validateDocumentContent` check as every save.
+HTML is never stored.
+
+**Fidelity.** These are kept: paragraphs, headings 1–3, bold, italic, underline, strikethrough, inline
+code, code blocks, blockquotes, and bulleted and numbered lists. Word's *Title* and *Subtitle* styles
+become H1 and H2. These are not kept, and the response notes say so:
+- images are dropped, and mammoth never reads them;
+- tables are flattened to text;
+- links are kept as text only, because the link mark is disabled;
+- H4–H6 become normal text.
+
+Word comments, headers, footers, footnotes, fonts, colors and alignment are dropped without a note.
+Raw HTML in Markdown is escaped and shown as literal text, never interpreted.
+
+### Validation and limits (`imports/fileValidation.ts`, `imports/import.routes.ts`)
+
+- **Multer** with in-memory storage, so files are never written to disk. Limits: 5 MB per file,
+  exactly one file, at most 2 small text fields, 3 multipart parts.
+- **Type:** an extension allowlist (`.txt`, `.text`, `.md`, `.markdown`, `.docx`). The browser's MIME
+  type must be consistent with the extension; an empty value or `application/octet-stream` is
+  accepted, since browsers often report those.
+- **Content sniffing:**
+  - text formats must be valid UTF-8 (strict decoding, with an optional BOM) and contain no NUL bytes;
+  - `.docx` must start with the ZIP signature and contain `word/document.xml`.
+- **ZIP-bomb mitigation** (`assertSafeDocx`), which runs before mammoth sees the file:
+  1. *Metadata pre-check:* the central directory is read. The file is rejected if it uses ZIP64, has
+     more than 2,000 entries, or declares more than 50 MB uncompressed. This is a cheap early exit
+     only.
+  2. *Actual decompressed bytes:* every entry is inflated with Node's zlib using `maxOutputLength`
+     set to the remaining budget, which is shared across the whole archive (50 MB in total). zlib
+     stops as soon as output would exceed the budget, so no more than 50 MB is ever produced,
+     whatever sizes the archive declares.
+     - Encrypted entries, compression methods other than stored or deflate, and corrupt streams are
+       rejected.
+     - Entries are located exactly as mammoth's ZIP reader (jszip) locates them: by central
+       directory offset and compressed size. The bytes checked are therefore the bytes mammoth will
+       decompress.
+     - The cost is one extra inflate pass of at most 50 MB per accepted upload.
+- **XML entity expansion:** mammoth's XML parser (`@xmldom/xmldom`) does not expand entities
+  declared in a DTD. A "billion laughs" `document.xml` fails immediately with 422, and a regression
+  test pins this.
+- **Errors:**
+
+  | Status | Code | Cause |
+  |---|---|---|
+  | 400 | `NO_FILE` | No file was sent |
+  | 400 | `BAD_UPLOAD` | Wrong field name, more than one file, or a malformed body |
+  | 400 | `UNSUPPORTED_FILE_TYPE` | Extension not allowed, or MIME type contradicts it |
+  | 413 | `FILE_TOO_LARGE` | File is over 5 MB |
+  | 422 | `INVALID_FILE` | Corrupt, binary, not UTF-8, or not a Word document |
+  | 422 | `EMPTY_FILE` | File has 0 bytes |
+  | 422 | `EMPTY_DOCUMENT` | Converted document contains no text |
+
+- **Title:** taken from the `title` field, which the client fills from the file name, because
+  multipart file names are not reliably UTF-8-encoded. Otherwise the server uses the file name
+  without its extension, or "Untitled document". The title is truncated to 200 characters.
+
+### Client
+
+`components/documents/UploadDialog.tsx` opens from **Import file**, which appears in the *My
+Documents* header and in its empty state. The dialog:
+- offers a drop zone and a keyboard-accessible file input (with `accept` set);
+- states the supported formats and the size limit;
+- pre-checks extension, emptiness and size so users get a quick message (the server re-validates
+  everything);
+- shows server errors inline;
+- on success, refreshes the lists, shows a toast that includes any notes, and opens the new document.
+
+The hook is `useImportDocument` in `api/documents.ts`.
+
+### Tests
+
+`server/test/import.test.ts` builds real `.docx` packages in code with jszip
+(`test/fixtures/docx.ts`), including styles and numbering parts. It covers:
+- conversion of each format: headings, marks, lists, hard breaks, BOM and non-ASCII text;
+- escaping of raw HTML in Markdown;
+- the notes;
+- persistence and ownership;
+- every rejection path, including a declared 60 MB ZIP bomb and a file renamed to `.docx`.
+
+`server/test/importSafety.test.ts` covers the hardening:
+- **ZIP archives:**
+  - a 60 MB bomb that declares only 1 KB per entry;
+  - two 30 MB entries that are each under the limit but exceed it together;
+  - corrupt deflate data, encrypted entries and unknown compression methods.
+- **XML:** a billion-laughs document.
+- **HTML sandbox:** a local HTTP server records every request while hostile HTML is converted. The
+  test asserts that no request arrives and no script output appears. The HTML includes:
+  - inline and external scripts, SVG scripts, event handlers and `javascript:` URLs;
+  - stylesheets, `@import` and preloads;
+  - images, iframes, `<object>`, `<embed>`, media elements, meta refresh, `<base>` and forms.
+
+  A positive control proves the server does record requests, and a further test pins the sandbox
+  settings and checks that direct `fetch` and synchronous XHR from the window are refused.
+
+After every rejection the test asserts that no document was created. `client/.../upload.test.tsx`
+covers the dialog flow, client-side checks and error display.
+
 ## Planned components
 
-File import (M5) and deployment (M7) will be documented here as they are implemented.
+Deployment (M7) will be documented here when it is implemented.
