@@ -2,9 +2,25 @@
 
 A lightweight collaborative document editor: create, edit, upload and share rich-text documents.
 
-> **Status:** milestone M2 (authentication). Sign-in with the seeded demo accounts, sessions, and the
-> signed-in app shell work. Documents, sharing and uploads arrive in later milestones — this README
-> is updated as each one lands.
+> **Status:** milestone M3 (documents and editor). Sign in, create, rename, edit, autosave, reopen and
+> delete rich-text documents. Documents shared with you (seeded) can be opened according to your role.
+> The sharing dialog (M4) and file upload (M5) arrive in later milestones — this README is updated as
+> each one lands.
+
+## Features (so far)
+
+- **Dashboard** — *My Documents* and *Shared with Me* lists with last-edited times, owner and role
+  badges, title search, and loading, empty and error states. Create, rename and delete (with
+  confirmation) from the list.
+- **Editor** — bold, italic, underline, Normal text / Heading 1–3, bulleted and numbered lists,
+  undo/redo, with keyboard shortcuts (`Ctrl/⌘+B`, `I`, `U`, `Ctrl/⌘+Shift+7/8`, `Ctrl/⌘+Z`).
+  Markdown-style shortcuts also work (`# ` heading, `- ` bullet, `1. ` numbered list).
+- **Saving** — changes autosave about a second after you stop typing (at least every 5 seconds while
+  typing); `Ctrl/⌘+S` saves immediately. The header shows *Unsaved changes*, *Saving…*,
+  *All changes saved*, or *Couldn't save — Retry*. Leaving the page with unsaved edits prompts a warning.
+- **Conflicts** — if the document was saved elsewhere in the meantime, your save is rejected rather
+  than silently overwriting it, and the editor offers to reload the latest version.
+- **Roles** — viewers see a read-only document; editors can edit and rename; only the owner can delete.
 
 ## Tech stack
 

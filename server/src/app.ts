@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import { authRouter } from './auth/auth.routes.js';
 import { env } from './config/env.js';
 import { prisma } from './db.js';
+import { documentsRouter } from './documents/documents.routes.js';
 import { notFound } from './lib/AppError.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { originCheck, requireJsonBody } from './middleware/requestGuards.js';
@@ -54,6 +55,7 @@ export function createApp() {
   });
 
   api.use('/auth', authRouter());
+  api.use('/documents', documentsRouter());
 
   // Unknown API routes return JSON 404s rather than falling through to the SPA.
   api.use((_req, _res, next) => next(notFound('API route not found')));

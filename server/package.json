@@ -20,6 +20,9 @@
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "@tiptap/core": "3.35.1",
+    "@tiptap/pm": "3.35.1",
+    "@tiptap/starter-kit": "3.35.1",
     "bcryptjs": "3.0.3",
     "cookie-parser": "1.4.7",
     "dotenv": "18.0.10",

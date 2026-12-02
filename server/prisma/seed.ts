@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { config as loadDotenv } from 'dotenv';
 import { hashPassword } from '../src/auth/password.js';
+import { validateDocumentContent } from '../src/documents/editorSchema.js';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 
 export const DEMO_USERS = [
@@ -69,7 +70,8 @@ export async function seedDatabase(prisma: PrismaClient, password: string) {
 
   let welcome = await prisma.document.findFirst({ where: { ownerId: alice.id, title: WELCOME_TITLE } });
   welcome ??= await prisma.document.create({
-    data: { title: WELCOME_TITLE, content: WELCOME_CONTENT, ownerId: alice.id },
+    // Stored in the editor schema's canonical form, like any document saved through the API.
+    data: { title: WELCOME_TITLE, content: validateDocumentContent(WELCOME_CONTENT) as object, ownerId: alice.id },
   });
 
   for (const [user, role] of [

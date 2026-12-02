@@ -6,3 +6,28 @@
     @apply bg-slate-50 text-slate-900 antialiased;
   }
 }
+
+/* Editor (Tiptap / ProseMirror) */
+.tiptap {
+  caret-color: var(--color-blue-600);
+  word-break: break-word;
+}
+
+/* Placeholder shown in an empty document. */
+.tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: var(--color-slate-400);
+}
+
+/* Tighter list paragraphs so bullets line up with text. */
+.tiptap li > p {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.tiptap ::selection {
+  background: var(--color-blue-100);
+}

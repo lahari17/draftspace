@@ -1,29 +1,18 @@
-import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { createQueryClient } from '../api/queryClient';
-import { routes } from '../routes';
 import { mockApi } from '../test/mockApi';
+import { renderApp } from '../test/renderApp';
 
 const ALICE = { id: 'u1', email: 'alice@draftspace.test', name: 'Alice Johnson' };
 const UNAUTHORIZED = { status: 401, body: { error: { code: 'UNAUTHORIZED', message: 'Please sign in to continue' } } };
-
-function renderApp(initialPath: string) {
-  const router = createMemoryRouter(routes, { initialEntries: [initialPath] });
-  render(
-    <QueryClientProvider client={createQueryClient()}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  );
-  return router;
-}
 
 /** A tiny fake auth server: tracks whether a session exists. */
 function fakeAuthServer() {
   let signedIn = false;
   return mockApi({
+    'GET /api/documents?scope=owned': () => ({ status: 200, body: { documents: [] } }),
+    'GET /api/documents?scope=shared': () => ({ status: 200, body: { documents: [] } }),
     'GET /api/auth/me': () => (signedIn ? { status: 200, body: { user: ALICE } } : UNAUTHORIZED),
     'POST /api/auth/login': (body) => {
       const { email, password } = body as { email: string; password: string };
@@ -78,7 +67,10 @@ describe('authentication flow', () => {
   });
 
   it('sends signed-in users away from the login page', async () => {
-    mockApi({ 'GET /api/auth/me': () => ({ status: 200, body: { user: ALICE } }) });
+    mockApi({
+      'GET /api/auth/me': () => ({ status: 200, body: { user: ALICE } }),
+      'GET /api/documents?scope=owned': () => ({ status: 200, body: { documents: [] } }),
+    });
     const router = renderApp('/login');
     expect(await screen.findByRole('heading', { name: 'My Documents' })).toBeTruthy();
     expect(router.state.location.pathname).toBe('/');

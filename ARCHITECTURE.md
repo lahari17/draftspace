@@ -158,6 +158,79 @@ shared store.
   `AppLayout` (header, My Documents / Shared with Me navigation, user name, sign out),
   placeholder `DocumentsPage` views, and `NotFoundPage`.
 
+## Documents API
+
+All routes require a session. Errors follow the standard error format.
+
+| Method & path | Minimum role | Behavior |
+|---|---|---|
+| `GET /api/documents?scope=owned\|shared` | — | Metadata only (`id`, `title`, timestamps, `owner`, `myRole`), newest `updatedAt` first. `owned` = documents I own; `shared` = documents shared with me |
+| `POST /api/documents` | — | `{ title? }` → `201` with a new document (default title "Untitled document", one empty paragraph) |
+| `GET /api/documents/:id` | viewer | Full document: `content`, `version`, `owner`, `myRole` |
+| `PATCH /api/documents/:id` | editor | `{ title? }` renames (version unchanged); `{ content, version }` saves content; both may be combined |
+| `DELETE /api/documents/:id` | owner | `204`; shares are removed by cascade |
+
+**Authorization** is decided in one place, `documents/access.ts`: `getDocumentRole()` returns
+`owner` (owner column), `editor` / `viewer` (share row), or `null`. `requireDocumentRole()` maps
+`null` to **404** (the response does not reveal whether the document exists) and an insufficient role
+to **403**. Malformed ids are also 404. List queries are always filtered by the caller.
+
+### Rich-text content and validation
+
+Content is stored as Tiptap / ProseMirror JSON in a `jsonb` column — never HTML. On every save the
+server:
+
+1. rejects payloads over 1 MB (`413 CONTENT_TOO_LARGE`);
+2. parses the JSON with `Node.fromJSON()` against a ProseMirror schema built (`getSchema()`) from
+   **the same Tiptap extension configuration as the client** and runs `node.check()`, rejecting
+   unknown node or mark types and invalid nesting (`400 INVALID_CONTENT`);
+3. stores the schema-normalized JSON (`node.toJSON()`), which fills default attributes and drops
+   attributes the schema does not define. This is the same shape the editor's `getJSON()` produces,
+   so normalization is stable across saves.
+
+The schema is StarterKit with headings limited to H1–H3 and links disabled (not offered in the UI).
+`server/src/documents/editorSchema.ts` and `client/src/editor/extensions.ts` must stay in sync; tests
+on both sides pin the exact node and mark names so drift fails CI. The client renders stored JSON
+only through the editor (no `dangerouslySetInnerHTML`).
+
+Note: PostgreSQL `jsonb` does not preserve object key order; content is semantically identical after
+a round trip (deep-equal), which is what the tests assert.
+
+### Saving and concurrency
+
+- `Document.version` implements **optimistic concurrency**. A content save sends the version it was
+  based on, and the server runs `UPDATE … WHERE id = $1 AND version = $2` with `version + 1`. If no row
+  matches, it responds `409 VERSION_CONFLICT` with the current version, so two people editing the
+  same document cannot silently overwrite each other. Real-time co-editing is out of scope.
+- Renames do not change `version`, so renaming never conflicts with an in-progress content save.
+
+### Editor client
+
+- `editor/autosave.ts` — a framework-independent `AutosaveController` (unit-tested with fake timers):
+  debounces edits (1 s) with a 5 s maximum wait, keeps one request in flight and only sends the latest
+  content, keeps content pending after a failure (Retry / next edit saves it), and stops on a 409.
+- `editor/useAutosave.ts` — binds the controller to React, saves on `Ctrl/⌘+S`, warns on
+  `beforeunload` with unsaved changes, and flushes pending edits when leaving the editor.
+- `editor/DocumentEditor.tsx` — page layout (header with back link, inline title, save status,
+  sticky formatting toolbar, page-style canvas, word count), read-only mode for viewers, and the
+  conflict banner with "Reload document".
+- `editor/Toolbar.tsx` — `role="toolbar"`, buttons with `aria-label`, `aria-pressed` and shortcut
+  tooltips; a native `<select>` for Normal text / Heading 1–3. State comes from `useEditorState`,
+  so only the toolbar re-renders on selection changes.
+- `pages/EditorPage.tsx` — loads the document (always fresh: `gcTime: 0`), shows loading, not-found
+  and error states, and remounts the editor after a conflict reload. It is **lazy-loaded**, so
+  Tiptap is downloaded only when a document is opened (main bundle ~378 kB, editor chunk ~415 kB,
+  before gzip).
+
+### Dashboard client
+
+`pages/DocumentsPage.tsx` serves both *My Documents* and *Shared with Me*: a list with full-row links,
+owner and role badges, relative "last edited" times (absolute time on hover), client-side title
+search, skeleton loading, empty states with a call to action, and an error state with retry.
+Rename and delete use dialogs built on the native `<dialog>` element (focus handling, Escape and
+backdrop to close); results are confirmed with toasts. Actions are shown only when the user's role
+allows them; the server enforces the same rules regardless.
+
 ## Development workflow
 
 The API (`npm run dev:server`, `tsx watch`) and the Vite dev server (`npm run dev:client`) run in
@@ -167,5 +240,5 @@ proxies `/api` to port 3000 so the browser still sees one origin.
 
 ## Planned components
 
-Documents and the editor (M3), sharing (M4), file import (M5), and deployment (M7) will be documented
-here as they are implemented.
+The sharing API and dialog (M4), file import (M5), and deployment (M7) will be documented here as
+they are implemented.
