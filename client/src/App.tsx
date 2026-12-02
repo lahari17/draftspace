@@ -1,31 +1,16 @@
-import { useEffect, useState } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { useState } from 'react';
+import { RouterProvider, createBrowserRouter } from 'react-router';
+import { createQueryClient } from './api/queryClient';
+import { routes } from './routes';
 
-type ApiStatus = 'checking' | 'ok' | 'unreachable';
+const router = createBrowserRouter(routes);
 
-/** Placeholder shell for milestone M0: confirms the client builds and can reach the API. */
 export function App() {
-  const [status, setStatus] = useState<ApiStatus>('checking');
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch('/api/health', { signal: controller.signal })
-      .then((res) => setStatus(res.ok ? 'ok' : 'unreachable'))
-      .catch((err: unknown) => {
-        if (!(err instanceof DOMException && err.name === 'AbortError')) setStatus('unreachable');
-      });
-    return () => controller.abort();
-  }, []);
-
+  const [queryClient] = useState(createQueryClient);
   return (
-    <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center gap-4 px-6 text-center">
-      <h1 className="text-3xl font-semibold tracking-tight">DraftSpace</h1>
-      <p className="text-slate-600">Create, edit and share documents.</p>
-      <p role="status" className="text-sm text-slate-500">
-        API status:{' '}
-        <span className={status === 'ok' ? 'text-green-700' : status === 'unreachable' ? 'text-red-700' : ''}>
-          {status}
-        </span>
-      </p>
-    </main>
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   );
 }

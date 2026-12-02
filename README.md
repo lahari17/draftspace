@@ -2,9 +2,9 @@
 
 A lightweight collaborative document editor: create, edit, upload and share rich-text documents.
 
-> **Status:** milestone M1 (database). The schema, migrations, seed data and test database harness
-> are in place. Authentication, documents, sharing and uploads arrive in later milestones — this
-> README is updated as each one lands.
+> **Status:** milestone M2 (authentication). Sign-in with the seeded demo accounts, sessions, and the
+> signed-in app shell work. Documents, sharing and uploads arrive in later milestones — this README
+> is updated as each one lands.
 
 ## Tech stack
 
@@ -91,12 +91,32 @@ npm run db:seed -w server      # creates the demo users and a shared welcome doc
 
 ### 5. Run the app
 
+Run the backend and frontend in **two separate terminals**, both from the repository root:
+
 ```bash
-npm run dev
+# Terminal 1 — API server (restarts automatically when server files change)
+npm run dev:server
+
+# Terminal 2 — Vite dev server (hot module reloading)
+npm run dev:client
 ```
 
-- Client (Vite dev server): http://localhost:5173 — proxies `/api` to the API server
-- API: http://localhost:3000/api/health → `{"status":"ok","database":"ok"}`
+Then open **http://localhost:5173** and sign in with a demo account (below).
+
+- The Vite dev server proxies `/api` requests to the API on port 3000, so the browser talks to a single
+  origin, just as in production.
+- API health check: http://localhost:3000/api/health → `{"status":"ok","database":"ok"}`
+- Stop each server with `Ctrl+C` in its terminal.
+
+If the API terminal does not print `DraftSpace server listening on http://localhost:3000` within a
+few seconds, check that nothing else is using port 3000 (an earlier server that was not stopped):
+
+```powershell
+Get-NetTCPConnection -LocalPort 3000 -State Listen | Select-Object OwningProcess
+```
+
+If `tsx watch` misbehaves on your machine, the API can also be started without file watching:
+`npx tsx src/index.ts` from the `server` directory (restart it manually after changes).
 
 ### Demo accounts
 
@@ -116,7 +136,8 @@ Root (run from the repository root):
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Runs the API (tsx watch) and the Vite dev server together |
+| `npm run dev:server` | Runs the API with `tsx watch` on port 3000 (terminal 1) |
+| `npm run dev:client` | Runs the Vite dev server on port 5173 (terminal 2) |
 | `npm run typecheck` | Type-checks server and client |
 | `npm test` | Runs server and client test suites |
 | `npm run build` | Builds the client (`client/dist`) and compiles the server (`server/dist`) |

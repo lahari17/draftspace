@@ -104,7 +104,68 @@ Defense in depth, so a misconfiguration fails loudly instead of touching real da
    `APP_ENV=development` on localhost; the seed refuses `APP_ENV=test`, and refuses production
    unless `ALLOW_PROD_SEED=true`.
 
+## Authentication
+
+Seeded accounts sign in with email and password; there is no self-registration.
+
+| Endpoint | Behavior |
+|---|---|
+| `POST /api/auth/login` | Validates `{email, password}` (email trimmed and lowercased), verifies with bcrypt, creates a session, sets the cookie, returns `{ user }` |
+| `POST /api/auth/logout` | Deletes the current session row and clears the cookie (`204`) |
+| `GET /api/auth/me` | Returns `{ user }` for a valid session, otherwise `401` |
+
+**Sessions are opaque, database-backed tokens** rather than JWTs:
+
+- Login generates 32 random bytes (base64url) as the token; only its SHA-256 is stored in
+  `Session.tokenHash`, so a database leak does not expose usable sessions.
+- Cookie `ds_session`: `HttpOnly`, `SameSite=Lax`, `Path=/`, 7-day `Max-Age`, and `Secure` when
+  `NODE_ENV=production`.
+- `requireAuth` hashes the cookie, loads the session and user, rejects (and deletes) expired
+  sessions, and attaches `req.user`. Logout really ends the session server-side, which a stateless
+  JWT cannot do without extra infrastructure.
+- Expired sessions for a user are pruned at that user's next login.
+
+**Credential handling.** Unknown email and wrong password return the same `401
+INVALID_CREDENTIALS` message, and an unknown email still performs a bcrypt comparison against a dummy
+hash so both paths take similar time. Responses never include `passwordHash`.
+
+**Brute-force protection.** `express-rate-limit` allows 10 *failed* login attempts per IP per 15
+minutes (successful logins are not counted) and then returns `429 TOO_MANY_ATTEMPTS`. The limiter
+uses in-memory storage, which is appropriate for a single instance; multiple instances would need a
+shared store.
+
+**CSRF.** All API routes share one origin with the client, and:
+
+1. `SameSite=Lax` keeps the session cookie off cross-site `POST`/`PATCH`/`PUT`/`DELETE` requests;
+2. `originCheck` rejects state-changing requests whose `Origin` header differs from `APP_ORIGIN`
+   (`403 BAD_ORIGIN`); requests without an `Origin` (non-browser clients) cannot be CSRF and are
+   allowed;
+3. `requireJsonBody` rejects state-changing requests whose body is not JSON (or multipart, for
+   uploads) with `415`, so classic HTML form posts never reach handlers.
+
+### Client
+
+- `api/client.ts` — `apiFetch()` wraps `fetch` (same-origin credentials, JSON encoding) and converts
+  error responses and network failures into a typed `ApiError` with field-level validation messages.
+- `auth/useAuth.ts` — TanStack Query hooks: `useCurrentUser()` (`/auth/me`; a `401` resolves to
+  `null`), `useLogin()` and `useLogout()`. Logout clears cached data even if the request fails.
+- `api/queryClient.ts` — any `401` from any request marks the user as signed out, so an expired
+  session sends the user back to the login page; only network errors and `5xx` are retried.
+- `auth/RequireAuth.tsx` — route guard: shows a loading state, an error state with retry, or
+  redirects to `/login` remembering the requested path; after sign-in the user returns there (only
+  in-app paths are accepted, preventing open redirects).
+- Pages: `LoginPage` (labeled fields, inline and form-level errors, demo account shortcuts),
+  `AppLayout` (header, My Documents / Shared with Me navigation, user name, sign out),
+  placeholder `DocumentsPage` views, and `NotFoundPage`.
+
+## Development workflow
+
+The API (`npm run dev:server`, `tsx watch`) and the Vite dev server (`npm run dev:client`) run in
+separate terminals. An earlier single-command setup using `concurrently` did not reliably start the
+API on the development machine (Windows), so it was removed in favor of two plain processes; Vite
+proxies `/api` to port 3000 so the browser still sees one origin.
+
 ## Planned components
 
-Session authentication (M2), documents and the editor (M3), sharing (M4), file import (M5), and
-deployment (M7) will be documented here as they are implemented.
+Documents and the editor (M3), sharing (M4), file import (M5), and deployment (M7) will be documented
+here as they are implemented.

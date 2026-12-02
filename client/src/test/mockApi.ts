@@ -1,0 +1,22 @@
+import { vi } from 'vitest';
+
+type Handler = (body: unknown) => { status: number; body?: unknown };
+
+/** Stubs global fetch with handlers keyed by "METHOD /api/path". Unmatched requests return 404. */
+export function mockApi(handlers: Record<string, Handler>) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
+    const key = `${init?.method ?? 'GET'} ${url}`;
+    const handler = handlers[key];
+    const requestBody = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+    const { status, body } = handler
+      ? handler(requestBody)
+      : { status: 404, body: { error: { code: 'NOT_FOUND', message: `No mock for ${key}` } } };
+    return new Response(status === 204 ? null : JSON.stringify(body ?? {}), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}

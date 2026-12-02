@@ -1,0 +1,48 @@
+import { describe, expect, it, vi } from 'vitest';
+import { mockApi } from '../test/mockApi';
+import { ApiError, apiFetch } from './client';
+
+describe('apiFetch', () => {
+  it('sends JSON and returns the parsed body', async () => {
+    const fetchMock = mockApi({ 'POST /api/echo': (body) => ({ status: 200, body: { got: body } }) });
+    await expect(apiFetch('/echo', { method: 'POST', body: { a: 1 } })).resolves.toEqual({ got: { a: 1 } });
+
+    const init = fetchMock.mock.calls[0]![1]!;
+    expect(init.credentials).toBe('same-origin');
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+  });
+
+  it('returns undefined for 204 responses', async () => {
+    mockApi({ 'POST /api/auth/logout': () => ({ status: 204 }) });
+    await expect(apiFetch('/auth/logout', { method: 'POST' })).resolves.toBeUndefined();
+  });
+
+  it('throws ApiError with the server error code, message and field errors', async () => {
+    mockApi({
+      'POST /api/auth/login': () => ({
+        status: 400,
+        body: {
+          error: {
+            code: 'VALIDATION',
+            message: 'Some fields are invalid',
+            details: [{ path: 'email', message: 'Enter a valid email address' }],
+          },
+        },
+      }),
+    });
+    const err = await apiFetch('/auth/login', { method: 'POST', body: {} }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 400, code: 'VALIDATION', message: 'Some fields are invalid' });
+    expect((err as ApiError).fieldErrors()).toEqual({ email: 'Enter a valid email address' });
+  });
+
+  it('turns network failures into a friendly ApiError', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    await expect(apiFetch('/auth/me')).rejects.toMatchObject({ status: 0, code: 'NETWORK' });
+  });
+
+  it('handles non-JSON error responses', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Bad gateway', { status: 502 })));
+    await expect(apiFetch('/auth/me')).rejects.toMatchObject({ status: 502, code: 'HTTP_ERROR' });
+  });
+});
