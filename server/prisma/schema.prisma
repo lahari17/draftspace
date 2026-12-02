@@ -1,0 +1,74 @@
+// DraftSpace database schema.
+// Connection URLs are configured in prisma.config.ts (migrations) and src/db.ts (runtime).
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ShareRole {
+  VIEWER
+  EDITOR
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  /// Always stored lowercase.
+  email        String   @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime @default(now())
+
+  sessions  Session[]
+  documents Document[]      @relation("OwnedDocuments")
+  shares    DocumentShare[]
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  /// SHA-256 of the session token sent in the cookie; the raw token is never stored.
+  tokenHash String   @unique
+  userId    String   @db.Uuid
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Document {
+  id        String   @id @default(uuid()) @db.Uuid
+  title     String   @db.VarChar(200)
+  /// Tiptap / ProseMirror document JSON.
+  content   Json
+  /// Incremented on every content save; used for optimistic concurrency control.
+  version   Int      @default(1)
+  ownerId   String   @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner  User            @relation("OwnedDocuments", fields: [ownerId], references: [id], onDelete: Cascade)
+  shares DocumentShare[]
+
+  @@index([ownerId, updatedAt])
+}
+
+model DocumentShare {
+  documentId String    @db.Uuid
+  userId     String    @db.Uuid
+  role       ShareRole
+  createdAt  DateTime  @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([documentId, userId])
+  @@index([userId])
+}

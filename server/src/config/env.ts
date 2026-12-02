@@ -12,6 +12,10 @@ const envSchema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     /** Public origin of the app; used for Origin checks on mutating requests. */
     APP_ORIGIN: z.url().optional(),
+    /** Runtime database connection (Neon: the pooled connection string). */
+    DATABASE_URL: z
+      .string({ error: 'DATABASE_URL is required' })
+      .regex(/^postgres(ql)?:\/\//, 'DATABASE_URL must be a postgresql:// connection string'),
   })
   .transform((raw) => ({
     ...raw,

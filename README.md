@@ -2,16 +2,16 @@
 
 A lightweight collaborative document editor: create, edit, upload and share rich-text documents.
 
-> **Status:** milestone M0 (project scaffolding). The app currently serves a placeholder page and a
-> health endpoint. Database, authentication, documents, sharing and uploads arrive in later
-> milestones — this README is updated as each one lands.
+> **Status:** milestone M1 (database). The schema, migrations, seed data and test database harness
+> are in place. Authentication, documents, sharing and uploads arrive in later milestones — this
+> README is updated as each one lands.
 
 ## Tech stack
 
 - **Client:** React 19, TypeScript, Vite, Tailwind CSS v4 (Tiptap editor added in M3)
 - **Server:** Node.js, Express 5, TypeScript, Zod
-- **Database:** PostgreSQL via Prisma (local PostgreSQL for development and tests, Neon in production — added in M1)
-- **Tests:** Vitest + Supertest
+- **Database:** PostgreSQL via Prisma 7 — local PostgreSQL for development and tests, Neon in production
+- **Tests:** Vitest + Supertest against a real (local) PostgreSQL test database
 - **Hosting:** a single Render web service serving both the API and the built client
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for design decisions.
@@ -19,29 +19,100 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for design decisions.
 ## Prerequisites
 
 - Node.js **22.12+** (developed on Node 24) and npm 10+
-- PostgreSQL 17 installed locally (needed from M1 onward)
+- PostgreSQL 17 installed locally and running on `localhost:5432`
 
 ## Project layout
 
 ```
 draftspace/
-├─ package.json       npm workspaces + root scripts
-├─ client/            React app (Vite)
-└─ server/            Express API (also serves client/dist in production)
+├─ package.json            npm workspaces + root scripts
+├─ client/                 React app (Vite)
+└─ server/                 Express API (also serves client/dist in production)
+   ├─ prisma/              schema.prisma, migrations/, seed.ts
+   ├─ prisma.config.ts     Prisma CLI configuration
+   ├─ scripts/             create-local-dbs.sql
+   ├─ src/                 application code
+   └─ test/                integration tests
 ```
 
-## Getting started
+## Local setup
+
+### 1. Install dependencies
 
 ```bash
 npm install
-cp server/.env.example server/.env   # values are not required until M1
+```
+
+This also generates the Prisma client (`server/src/generated/`, gitignored).
+
+### 2. Create the local databases (one time)
+
+Development and tests use **separate databases with separate roles**, so tests can never reach
+development data. Connect as the PostgreSQL superuser:
+
+```powershell
+& "C:\Program Files\PostgreSQL\17\bin\psql" -U postgres -h localhost
+```
+
+Then run the following, choosing your own passwords (the same statements are in
+[server/scripts/create-local-dbs.sql](server/scripts/create-local-dbs.sql)):
+
+```sql
+CREATE ROLE draftspace_dev_user  LOGIN PASSWORD '<dev-password>'  CREATEDB;
+CREATE ROLE draftspace_test_user LOGIN PASSWORD '<test-password>';
+CREATE DATABASE draftspace_dev  OWNER draftspace_dev_user;
+CREATE DATABASE draftspace_test OWNER draftspace_test_user;
+REVOKE CONNECT ON DATABASE draftspace_dev  FROM PUBLIC;
+REVOKE CONNECT ON DATABASE draftspace_test FROM PUBLIC;
+```
+
+`CREATEDB` is needed because `prisma migrate dev` creates a temporary shadow database.
+
+### 3. Configure environment files
+
+```bash
+cp server/.env.example server/.env
+cp server/.env.test.example server/.env.test
+```
+
+- `server/.env` — development: set the dev password in `DATABASE_URL` and `DIRECT_URL`, and choose a
+  `SEED_USER_PASSWORD` (at least 8 characters) for the demo accounts.
+- `server/.env.test` — tests: set the test password in both URLs.
+
+URL-encode special characters in passwords (`@` → `%40`, `:` → `%3A`, `/` → `%2F`, `#` → `%23`).
+Both files are gitignored.
+
+### 4. Migrate and seed the development database
+
+```bash
+npm run db:migrate -w server   # applies migrations to draftspace_dev
+npm run db:seed -w server      # creates the demo users and a shared welcome document
+```
+
+### 5. Run the app
+
+```bash
 npm run dev
 ```
 
 - Client (Vite dev server): http://localhost:5173 — proxies `/api` to the API server
-- API: http://localhost:3000/api/health
+- API: http://localhost:3000/api/health → `{"status":"ok","database":"ok"}`
 
-## Scripts (run from the repository root)
+### Demo accounts
+
+The seed creates three users, all with the password from `SEED_USER_PASSWORD`:
+
+| Email | Notes |
+|---|---|
+| alice@draftspace.test | Owns "Welcome to DraftSpace" |
+| bob@draftspace.test | Has **viewer** access to the welcome document |
+| carol@draftspace.test | Has **editor** access to the welcome document |
+
+The seed is idempotent: re-running it re-applies the password and shares without duplicating data.
+
+## Scripts
+
+Root (run from the repository root):
 
 | Command | What it does |
 |---|---|
@@ -49,19 +120,38 @@ npm run dev
 | `npm run typecheck` | Type-checks server and client |
 | `npm test` | Runs server and client test suites |
 | `npm run build` | Builds the client (`client/dist`) and compiles the server (`server/dist`) |
-| `npm run start:prod` | Starts the compiled server, which also serves `client/dist` |
+| `npm run start:prod` | Applies pending migrations, then starts the compiled server (serves `client/dist`) |
 
-To try the production build locally:
+Database (`npm run <script> -w server`):
+
+| Script | What it does |
+|---|---|
+| `db:migrate` | `prisma migrate dev` — create/apply migrations on the **local dev** database only |
+| `db:deploy` | `prisma migrate deploy` — apply existing migrations (non-destructive) |
+| `db:seed` | Seed demo data into the development database |
+| `db:seed:prod` | Seed production (requires `APP_ENV=production` and `ALLOW_PROD_SEED=true`) |
+| `db:generate` | Regenerate the Prisma client |
+| `db:studio` | Open Prisma Studio against the development database |
+
+## Testing
 
 ```bash
-npm run build
-# PowerShell:
-$env:NODE_ENV="production"; $env:APP_ORIGIN="http://localhost:3000"; npm run start:prod
-# bash:
-NODE_ENV=production APP_ORIGIN=http://localhost:3000 npm run start:prod
+npm test
 ```
 
-Then open http://localhost:3000.
+Server tests run against the local `draftspace_test` database (real PostgreSQL — no mocks).
+Before any query runs, the test harness:
+
+1. loads **only** `server/.env.test` (never `server/.env`) and forces `NODE_ENV=test`;
+2. refuses to continue unless `APP_ENV=test` and both URLs point to a **localhost** database named
+   exactly `draftspace_test`;
+3. applies migrations with `prisma migrate deploy`.
+
+Each test empties the tables, and the cleanup re-checks `current_database()` before truncating.
+Combined with the per-database roles above, tests cannot modify development or production data.
+
+Destructive Prisma commands (`migrate dev`, `migrate reset`) are also refused by `prisma.config.ts`
+unless `APP_ENV=development` and the database host is localhost.
 
 ## Configuration
 
@@ -69,10 +159,15 @@ Environment variables are validated at startup; the server exits with a clear me
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
+| `DATABASE_URL` | yes | — | Runtime PostgreSQL connection (Neon: pooled string) |
+| `DIRECT_URL` | for migrations | — | Direct connection used by Prisma Migrate (local: same as `DATABASE_URL`) |
 | `NODE_ENV` | no | `development` | `development`, `test` or `production` |
 | `APP_ENV` | no | value of `NODE_ENV` | Which database environment this process targets |
 | `PORT` | no | `3000` | HTTP port |
 | `APP_ORIGIN` | in production | `http://localhost:5173` | Public origin of the app |
+| `SEED_USER_PASSWORD` | for seeding | — | Password given to the demo accounts |
 
 Templates: [server/.env.example](server/.env.example) (development) and
-[server/.env.test.example](server/.env.test.example) (tests). Real `.env` files are gitignored.
+[server/.env.test.example](server/.env.test.example) (tests).
+
+Production deployment (Render + Neon) instructions are added in milestone M7.

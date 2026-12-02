@@ -1,5 +1,6 @@
 import { env } from './config/env.js';
 import { createApp } from './app.js';
+import { prisma } from './db.js';
 
 const app = createApp();
 
@@ -9,7 +10,9 @@ const server = app.listen(env.PORT, () => {
 
 function shutdown(signal: string) {
   console.log(`${signal} received, shutting down`);
-  server.close(() => process.exit(0));
+  server.close(() => {
+    void prisma.$disconnect().finally(() => process.exit(0));
+  });
   // Force-exit if connections do not drain in time.
   setTimeout(() => process.exit(1), 10_000).unref();
 }

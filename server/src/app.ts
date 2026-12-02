@@ -3,6 +3,7 @@ import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
+import { prisma } from './db.js';
 import { notFound } from './lib/AppError.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
@@ -36,8 +37,14 @@ export function createApp() {
   const api = express.Router();
   api.use(express.json({ limit: '2mb' }));
 
-  api.get('/health', (_req, res) => {
-    res.json({ status: 'ok' });
+  api.get('/health', async (_req, res) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.json({ status: 'ok', database: 'ok' });
+    } catch (err) {
+      console.error('Health check: database unreachable', err);
+      res.status(503).json({ status: 'degraded', database: 'unreachable' });
+    }
   });
 
   // Unknown API routes return JSON 404s rather than falling through to the SPA.

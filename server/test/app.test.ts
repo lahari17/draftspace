@@ -6,10 +6,10 @@ import { loadEnv } from '../src/config/env.js';
 describe('app shell', () => {
   const app = createApp();
 
-  it('GET /api/health returns ok', async () => {
+  it('GET /api/health reports the app and database as ok', async () => {
     const res = await request(app).get('/api/health');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'ok' });
+    expect(res.body).toEqual({ status: 'ok', database: 'ok' });
   });
 
   it('unknown API routes return a JSON 404', async () => {
@@ -32,22 +32,29 @@ describe('app shell', () => {
 });
 
 describe('loadEnv', () => {
+  const DATABASE_URL = 'postgresql://u:p@localhost:5432/db';
+
   it('applies defaults', () => {
-    const cfg = loadEnv({});
+    const cfg = loadEnv({ DATABASE_URL });
     expect(cfg.NODE_ENV).toBe('development');
     expect(cfg.APP_ENV).toBe('development');
     expect(cfg.PORT).toBe(3000);
   });
 
+  it('requires DATABASE_URL to be a PostgreSQL URL', () => {
+    expect(() => loadEnv({})).toThrow(/DATABASE_URL/);
+    expect(() => loadEnv({ DATABASE_URL: 'mysql://x' })).toThrow(/DATABASE_URL/);
+  });
+
   it('requires APP_ORIGIN in production', () => {
-    expect(() => loadEnv({ NODE_ENV: 'production' })).toThrow(/APP_ORIGIN/);
-    expect(loadEnv({ NODE_ENV: 'production', APP_ORIGIN: 'https://x.onrender.com' }).APP_ORIGIN).toBe(
-      'https://x.onrender.com',
-    );
+    expect(() => loadEnv({ NODE_ENV: 'production', DATABASE_URL })).toThrow(/APP_ORIGIN/);
+    expect(
+      loadEnv({ NODE_ENV: 'production', DATABASE_URL, APP_ORIGIN: 'https://x.onrender.com' }).APP_ORIGIN,
+    ).toBe('https://x.onrender.com');
   });
 
   it('rejects invalid values', () => {
-    expect(() => loadEnv({ PORT: 'abc' })).toThrow(/PORT/);
-    expect(() => loadEnv({ APP_ENV: 'staging' })).toThrow(/APP_ENV/);
+    expect(() => loadEnv({ DATABASE_URL, PORT: 'abc' })).toThrow(/PORT/);
+    expect(() => loadEnv({ DATABASE_URL, APP_ENV: 'staging' })).toThrow(/APP_ENV/);
   });
 });

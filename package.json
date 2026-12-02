@@ -21,6 +21,7 @@
     "concurrently": "10.0.7"
   },
   "overrides": {
-    "postcss-selector-parser": "6.1.6"
+    "postcss-selector-parser": "6.1.6",
+    "effect": "3.22.6"
   }
 }
