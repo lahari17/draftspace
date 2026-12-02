@@ -8,7 +8,9 @@ import { FileTextIcon, UploadIcon } from '../Icons';
 import { useToast } from '../Toast';
 
 export const ACCEPTED_EXTENSIONS = ['.txt', '.md', '.markdown', '.docx'] as const;
-export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+/** Matches the server limit (4 MB, below Vercel's 4.5 MB request body limit). */
+export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+const MAX_UPLOAD_LABEL = `${MAX_UPLOAD_BYTES / (1024 * 1024)} MB`;
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -23,7 +25,7 @@ export function checkFile(file: File): string | undefined {
     return 'Unsupported file type. Choose a .txt, .md or .docx file.';
   }
   if (file.size === 0) return 'This file is empty.';
-  if (file.size > MAX_UPLOAD_BYTES) return 'This file is larger than the 5 MB upload limit.';
+  if (file.size > MAX_UPLOAD_BYTES) return `This file is larger than the ${MAX_UPLOAD_LABEL} upload limit.`;
   return undefined;
 }
 
@@ -145,7 +147,7 @@ export function UploadDialog({ open, onClose }: { open: boolean; onClose: () => 
             />
           </label>
         </div>
-        <p className="mt-2 text-xs text-slate-500">Supported: .txt, .md, .docx · Max 5 MB</p>
+        <p className="mt-2 text-xs text-slate-500">Supported: .txt, .md, .docx · Max {MAX_UPLOAD_LABEL}</p>
         {error && (
           <p id={errorId} role="alert" className="mt-2 text-sm text-red-700">
             {error}

@@ -2,9 +2,9 @@
 
 A lightweight collaborative document editor: create, edit, upload and share rich-text documents.
 
-> **Status:** milestone M7 (deployment). The app is feature-complete: sign in, create, import, edit,
-> autosave and reopen rich-text documents, and share them as viewer or editor. Deployment to Render
-> and Neon is described under [Deployment](#deployment-render--neon).
+> **Status:** milestone M7-V (deployment on Vercel). The app is feature-complete: sign in, create,
+> import, edit, autosave and reopen rich-text documents, and share them as viewer or editor.
+> Deployment to Vercel and Neon is described under [Deployment](#deployment-vercel--neon).
 
 ## Features (so far)
 
@@ -25,7 +25,7 @@ A lightweight collaborative document editor: create, edit, upload and share rich
 - **Roles** — viewers see a read-only document; editors can edit and rename; only the owner can share
   or delete. Collaborators can **leave** a shared document from *Shared with Me*. Owned documents
   that are shared show "Shared with N" on the dashboard.
-- **Import** — on *My Documents*, **Import file** turns a `.txt`, `.md` or `.docx` file (up to 5 MB)
+- **Import** — on *My Documents*, **Import file** turns a `.txt`, `.md` or `.docx` file (up to 4 MB)
   into a new document you own, then opens it. Drag and drop or choose a file. Headings (levels 1–3),
   bold, italic, underline, strikethrough and bulleted/numbered lists are kept. Images are dropped,
   and tables, links and level 4–6 headings become plain text; the confirmation message says when that
@@ -43,7 +43,8 @@ bob (for example in a private window) and open *Shared with Me*.
 - **Server:** Node.js, Express 5, TypeScript, Zod
 - **Database:** PostgreSQL via Prisma 7 — local PostgreSQL for development and tests, Neon in production
 - **Tests:** Vitest + Supertest against a real (local) PostgreSQL test database
-- **Hosting:** a single Render web service serving both the API and the built client
+- **Hosting:** Vercel. The CDN serves the built client, and the Express API runs as one Vercel
+  Function on the same origin.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for design decisions.
 
@@ -57,8 +58,10 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for design decisions.
 ```
 draftspace/
 ├─ package.json            npm workspaces + root scripts
+├─ vercel.json             Vercel build, rewrites, headers, function settings
+├─ api/index.mjs           Vercel Function entry: exports the compiled Express app
 ├─ client/                 React app (Vite)
-└─ server/                 Express API (also serves client/dist in production)
+└─ server/                 Express API (also serves client/dist when run with start:prod)
    ├─ prisma/              schema.prisma, migrations/, seed.ts
    ├─ prisma.config.ts     Prisma CLI configuration
    ├─ scripts/             create-local-dbs.sql
@@ -237,95 +240,134 @@ Environment variables are validated at startup; the server exits with a clear me
 | `DIRECT_URL` | for migrations | — | Direct connection used by Prisma Migrate (local: same as `DATABASE_URL`) |
 | `NODE_ENV` | no | `development` | `development`, `test` or `production` |
 | `APP_ENV` | no | value of `NODE_ENV` | Which database environment this process targets |
-| `PORT` | no | `3000` | HTTP port (Render sets this automatically) |
-| `RENDER_EXTERNAL_URL` | no | — | Set automatically by Render; used as `APP_ORIGIN` in production when `APP_ORIGIN` is not set |
-| `APP_ORIGIN` | in production | `http://localhost:5173` | Public origin of the app. In production it is the only origin allowed to make state-changing requests. In development and test, `http://localhost:PORT` and `http://127.0.0.1:PORT` are also allowed |
+| `PORT` | no | `3000` | HTTP port for the local/compiled server (not used on Vercel) |
+| `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL`, `VERCEL_PROJECT_PRODUCTION_URL` | no | — | Set automatically by Vercel. In production mode they supply this deployment's own https origins (see [Deployment](#3-environment-variables-settings--environment-variables)) |
+| `APP_ORIGIN` | in production, unless set by the platform | `http://localhost:5173` | Public origin of the app (e.g. a custom domain). In production only this origin and the platform's own deployment URLs may make state-changing requests. In development and test, `http://localhost:PORT` and `http://127.0.0.1:PORT` are also allowed |
 | `API_PROXY_TARGET` | no | `http://localhost:3000` | Client dev server only: where Vite proxies `/api` |
 | `SEED_USER_PASSWORD` | for seeding | — | Password given to the demo accounts |
 
 Templates: [server/.env.example](server/.env.example) (development) and
 [server/.env.test.example](server/.env.test.example) (tests).
 
-## Deployment (Render + Neon)
+## Deployment (Vercel + Neon)
 
-Production is one Render **web service** (native Node.js runtime, no Docker), defined in
-[render.yaml](render.yaml), and a **Neon** PostgreSQL database. The service builds the client and
-server, applies migrations at start, and serves the API and the client from one origin.
+Production is one **Vercel** project and a **Neon** PostgreSQL database, configured by
+[vercel.json](vercel.json):
+
+- Vercel's CDN serves the Vite build (`client/dist`).
+- The unchanged Express app runs as **one Vercel Function** ([api/index.mjs](api/index.mjs)) on
+  Fluid compute, in region `cle1`, next to Neon in AWS us-east-2.
+- Rewrites send `/api/*` to the function (Express sees the original URL) and every other path to
+  `index.html`. The app, API and session cookie therefore share one origin, with no CORS and no
+  cross-site cookies.
+- `vercel.json` gives static responses exactly the security headers helmet sends from Express,
+  and a test keeps the two identical.
 
 | Step | Who | Where |
 |---|---|---|
-| 1. Push the repository to GitHub | you | GitHub |
-| 2. Create the production database | you | Neon console |
-| 3. Create the web service from the Blueprint and enter the database URLs | you | Render dashboard |
-| 4. First deploy: build, migrate and start, checked through the logs and `/api/health` | Render (you watch) | Render dashboard |
-| 5. Seed the demo accounts, once | you | your machine |
-| 6. Smoke test on the public URL | you, with me | browser |
+| 1. Create the Neon `preview` branch from `production` | you | Neon console |
+| 2. Import the GitHub repository as a Vercel project | you | Vercel dashboard |
+| 3. Set environment variables for Production and Preview | you | Vercel dashboard |
+| 4. Deploy a preview, migrate the preview branch, verify | Vercel, then you with me | branch push, browser |
+| 5. Deploy production, which applies migrations during the build | Vercel (you watch) | Vercel dashboard |
+| 6. Seed the demo accounts, once per database | you | your machine |
+| 7. Smoke test on the production URL | you, with me | browser |
 
-Secrets never go into the repository, chat or local `.env` files. The Neon URLs live only in
-Render's environment settings and, during seeding, in one temporary shell.
+Secrets never go into the repository, the chat or local `.env` files. The Neon URLs live only in
+Vercel's environment settings and, during seeding, in one temporary shell.
 
-### 1. GitHub
+### 1. Neon: production database and preview branch
 
-1. Create an **empty** repository on GitHub, for example `draftspace`. Private is fine; Render can
-   read private repositories once you grant access. Do not add a README, license or `.gitignore`,
-   because the repository already has them.
-2. From the project folder:
-   ```powershell
-   git remote add origin https://github.com/<your-account>/draftspace.git
-   git push -u origin main
-   ```
-3. On GitHub, check that **no** `.env` file, `node_modules`, `dist` or `server/src/generated` folder
-   was pushed (they are gitignored).
+The production database `draftspace_prod` already exists on the Neon branch **`production`**
+in AWS US East 2 (Ohio).
 
-### 2. Neon (production database)
+1. In the Neon console, open **Branches → New branch**. Name it `preview`, use `production` as
+   the parent, and pick the current point in time. A branch is an isolated copy-on-write copy:
+   changes made by preview deployments never reach production.
+2. For **each** branch (`production` and `preview`), open **Connect**, select
+   the database `draftspace_prod`, and copy two strings:
+   - **Pooled.** Pooling is on and the host contains `-pooler`. This becomes `DATABASE_URL`.
+   - **Direct.** Pooling is off. This becomes `DIRECT_URL`, which migrations use.
+     `prisma.config.ts` refuses to migrate through a pooler.
 
-1. Sign in at <https://console.neon.tech> and create a project named `draftspace`:
-   - **Postgres version:** 17, to match local development.
-   - **Region:** AWS US East 2 (Ohio), the same region as the Render service in `render.yaml`.
-2. Create a database named `draftspace_prod` (Branches → main → Databases). Use the project's
-   default role, or create a dedicated role for the app.
-3. Open **Connect**, select database `draftspace_prod`, and copy two connection strings:
-   - **Pooled.** Connection pooling is on, and the host contains `-pooler`. This becomes
-     `DATABASE_URL`.
-   - **Direct.** Connection pooling is off. This becomes `DIRECT_URL`, which Prisma Migrate uses.
+   Each branch has its own host (`ep-…`). Check that the preview strings do **not** use the
+   production host.
 
-   Both include `sslmode=require`. Keep them somewhere private until step 3, and don't put them in
-   any file in this repository.
+### 2. Vercel project
 
-### 3. Render (web service)
+1. Sign in at <https://vercel.com> and choose **Add New → Project**. Import the GitHub repository.
+2. **Framework Preset:** Other. **Root Directory:** the repository root (`./`). Leave the build,
+   output and install settings alone, because `vercel.json` sets them:
+   - install: `npm ci --include=dev`;
+   - build: `npm run build && npm run db:deploy -w server`;
+   - output directory: `client/dist`.
+3. **Node.js version:** 24.x. It is read from `engines` in `package.json`; check it under
+   Settings → Build and Deployment.
+4. Don't deploy yet if you can avoid it: add the variables from step 3 first. If an initial deploy
+   starts and fails because the variables are missing, that's harmless. Nothing is migrated without
+   them.
 
-1. Sign in at <https://dashboard.render.com> and connect your GitHub account, giving access to the
-   repository.
-2. Choose **New → Blueprint**, select the repository and branch `main`. Render reads `render.yaml`
-   and proposes a web service named `draftspace` (free plan, Ohio).
-3. When asked for the values marked `sync: false`, paste:
-   - `DATABASE_URL`: the Neon **pooled** string;
-   - `DIRECT_URL`: the Neon **direct** string.
+### 3. Environment variables (Settings → Environment Variables)
 
-   `NODE_ENV`, `APP_ENV` and `NODE_VERSION` are already set by the Blueprint. `APP_ORIGIN` is
-   optional: the server uses `RENDER_EXTERNAL_URL` (`https://<service>.onrender.com`), which Render
-   sets automatically. Set `APP_ORIGIN` only if you add a custom domain.
-4. Apply the Blueprint. Render then runs the deploy, which is step 4.
+| Variable | Production | Preview | Notes |
+|---|---|---|---|
+| `DATABASE_URL` | Neon `production`, **pooled** | Neon `preview`, **pooled** | Runtime connection |
+| `DIRECT_URL` | Neon `production`, **direct** | Neon `preview`, **direct** | Used by `prisma migrate deploy` during the build |
+| `NODE_ENV` | `production` | `production` | |
+| `APP_ENV` | `production` | `production` | Builds refuse to migrate without it |
+| `APP_ORIGIN` | only for a custom domain | **do not set** | Otherwise derived from Vercel's system variables |
 
-### 4. First deploy (automatic)
+- **Scope every value to exactly one environment.** Don't use "All Environments" for the database
+  URLs: a preview must never receive the production database.
+- Mark the database URLs **Sensitive**.
+- Leave **Development** empty. Local development uses `server/.env`.
+- The app reads Vercel's system variables (`VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL`,
+  `VERCEL_PROJECT_PRODUCTION_URL`) automatically. You don't add them.
+- **Allowed origins:**
+  - Production allows `https://<production domain>` and this deployment's own `*.vercel.app` URL.
+  - A preview allows its branch URL and its deployment URL. It never allows the production domain.
 
-| Phase | Command | What to look for in the Render logs |
-|---|---|---|
-| Build | `npm ci --include=dev && npm run build` | `✓ built`, then `Generated Prisma Client` |
-| Start | `npm run start:prod`, i.e. `prisma migrate deploy && node dist/index.js` | `Applying migration 20261202035942_init`, then `DraftSpace server listening … (production)` |
-| Health | `GET /api/health` | Render marks the service **Live** |
+### 4. Preview deployment (verify here first)
 
-After it's live, open `https://<service>.onrender.com/api/health`. It should return
-`{"status":"ok","database":"ok"}`.
+1. Push a branch, for example `git push origin HEAD:vercel-preview`. Vercel builds a preview:
 
-Every later deploy runs `prisma migrate deploy` again. It applies only new migrations and never
-drops data. If a migration fails, the service does not start and the previous deploy keeps
-serving.
+   | Build log line | Meaning |
+   |---|---|
+   | `✓ built in …` | Vite client built |
+   | `Generated Prisma Client` | Prisma client generated, server compiled |
+   | `Applying migration …` or `No pending migrations to apply.` | `prisma migrate deploy` ran against the **preview** branch |
 
-### 5. Seed the demo accounts (once, from your machine)
+   If any step fails, the build fails and nothing is published.
+2. Preview URLs are protected by **Vercel Authentication** by default. Open the URL while signed in
+   to Vercel. For scripted checks, create a **Protection Bypass for Automation** secret (Settings →
+   Deployment Protection). Keep it out of the repository.
+3. Seed the preview branch (step 6, with the preview **direct** string), then run the checks in
+   step 7 on the preview URL.
 
-Use a **new PowerShell window** so the production values exist only in that session. Use the
-Neon **direct** string, and choose a strong demo password of at least 12 characters:
+### 5. Production deployment
+
+Production is always **built as a production deployment**, never by promoting a preview build:
+
+1. Merge the verified branch into `main`, Vercel's production branch (Settings → Environments →
+   Production → Branch Tracking), and push. Vercel then runs a new build with the **Production**
+   variables. For a rebuild without a new commit, use **Redeploy** on the latest *production*
+   deployment.
+2. Don't use **Promote to Production** on a preview deployment. A preview was built, and its
+   migrations ran, against the preview database, using Preview variables.
+3. In the production build log, `prisma migrate deploy` runs against the Neon `production` branch.
+   It only applies pending migrations and never drops data, and Prisma's advisory lock serializes
+   concurrent builds. Then open
+`https://<project>.vercel.app/api/health`, which should return `{"status":"ok","database":"ok"}`.
+
+**Migration rule.** Migrations are applied *before* the new code goes live, while the previous
+deployment is still serving. Keep schema changes additive: add first, and remove a column or table
+only in a later deployment, once no live code uses it. Both migrations so far are additive.
+
+### 6. Seed the demo accounts (once per database, from your machine)
+
+Use a **new PowerShell window** so the values exist only in that session. Use the **direct**
+string of the branch you are seeding (`preview` or `production`), and a demo password of at least 12
+characters:
 
 ```powershell
 cd <path-to>\draftspace
@@ -344,27 +386,33 @@ refuses to run unless `APP_ENV=production`, `ALLOW_PROD_SEED=true`, the database
 the password is long enough. Re-running it is safe: it updates the same three users and the
 welcome document.
 
-### 6. Smoke test (public URL)
+### 7. Smoke test (preview first, then production)
 
-1. Open `https://<service>.onrender.com`. The first request after the service has been idle can
-   take about a minute (free-plan cold start).
-2. Sign in as **alice** and open the browser console: there should be no CSP or other errors.
-3. Create a document and apply bold, italic, underline, H1–H3 and both list types. Wait for
+1. Open the deployment URL. Sign in as **alice** and open the browser console: there should be no
+   CSP or other errors. In DevTools → Network, check that the document response has a
+   `content-security-policy` header and `/assets/*.js` has `immutable` caching.
+2. Create a document and apply bold, italic, underline, H1–H3 and both list types. Wait for
    *All changes saved*, then reload: the formatting should still be there.
-4. Import one `.txt`, one `.md` and one `.docx` file.
+3. Reload a deep link such as `/documents/<id>`: the editor opens. A 404 page here would mean the
+   SPA rewrite isn't working.
+4. Import one `.txt`, one `.md` and one `.docx` file. A file over 4 MB shows the size-limit message
+   without being uploaded.
 5. Share a document with bob as **Viewer** and with carol as **Editor**.
 6. In a private window, sign in as **bob**: the document is read-only. As **carol**, edits save.
 7. Edit the same document in two tabs: the stale tab shows the conflict banner.
 8. Remove bob's access: bob's next attempt to open the document shows *Document not found*.
 9. Sign out, press Back: no document content is shown from the cache.
 
-### Free-tier notes
+### Vercel Hobby (free) plan: what affects DraftSpace
 
-- **Render free web services** spin down after about 15 minutes idle; the next request waits for a
-  cold start. Each start also runs `prisma migrate deploy`, which takes about a second when nothing
-  is pending.
-- **Neon free compute** suspends when idle and resumes on the next connection. The first query
-  after a pause is slower, and `/api/health` can briefly report the database as unreachable while
-  it wakes.
-- **Rate limits** (login, imports) are held in memory, so they reset on restart and apply per
-  instance.
+| Limit | Effect | How DraftSpace handles it |
+|---|---|---|
+| Personal, **non-commercial** use only | Commercial use needs Pro | DraftSpace is a personal demonstration |
+| 4.5 MB request body | Larger requests are rejected by Vercel before reaching the app | Uploads are capped at **4 MB** (client and server); a platform 413 still shows a readable message |
+| Instances share no memory | In-memory rate limits would reset and split across instances | Login and import limits are counted **atomically in PostgreSQL** (`RateLimit` table) |
+| No background timers | Nothing periodically cleans up | Expired sessions and rate-limit rows are pruned on sign-in, at most every 10 minutes per instance |
+| 300 s maximum duration, 2 GB memory | None for our workloads | `maxDuration: 60` caps runaway requests; conversions take well under a second |
+| Monthly 4 active CPU-hours, 1M invocations | Exceeding them pauses the project until the next cycle | Plenty for a demo; check the Usage page now and then |
+| Runtime logs kept 1 hour | Errors must be looked at promptly | Check **Logs** right after a failure |
+| One WAF rate-limit rule | Optional extra layer | Optional: a rule on `POST /api/auth/login` keyed by IP |
+| Cold starts | First request after idle is slower | Fluid compute reuses instances. Neon also suspends when idle, and `/api/health` may briefly report the database as unreachable while it resumes |

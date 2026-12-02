@@ -41,6 +41,20 @@ model Session {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
+}
+
+/// Fixed-window request counters shared by every server instance (see src/lib/rateLimit.ts).
+/// Serverless instances do not share memory, so the counters live in the database.
+model RateLimit {
+  /// "<limiter name>:<client key>", e.g. "login:203.0.113.7" or "import:<user id>".
+  key     String   @id
+  hits    Int
+  /// UTC, like every Prisma DateTime here. Raw SQL compares it with timezone('UTC', now()), so the
+  /// database session's time zone never matters.
+  resetAt DateTime
+
+  @@index([resetAt])
 }
 
 model Document {

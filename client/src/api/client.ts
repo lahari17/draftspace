@@ -63,12 +63,10 @@ export async function apiFetch<T>(path: string, { method = 'GET', body, signal }
   const data: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     const error = (data as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
-    throw new ApiError(
-      res.status,
-      error?.code ?? 'HTTP_ERROR',
-      error?.message ?? `Request failed (${res.status})`,
-      error?.details,
-    );
+    // A 413 without an API error body comes from the hosting platform's request size limit,
+    // which rejects the request before it reaches the server.
+    const fallback = res.status === 413 ? 'This request is too large to send.' : `Request failed (${res.status})`;
+    throw new ApiError(res.status, error?.code ?? 'HTTP_ERROR', error?.message ?? fallback, error?.details);
   }
   return data as T;
 }

@@ -1,6 +1,12 @@
+import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  resolve: {
+    // The Vercel entry (api/index.mjs) imports the compiled server; in tests, use the source so the
+    // entry can be tested without a build.
+    alias: [{ find: /^\.\.\/server\/dist\/app\.js$/, replacement: path.resolve(import.meta.dirname, 'src/app.ts') }],
+  },
   test: {
     environment: 'node',
     include: ['test/**/*.test.ts'],

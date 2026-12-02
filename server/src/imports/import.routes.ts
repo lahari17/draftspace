@@ -1,14 +1,14 @@
 import { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { Router, type RequestHandler } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { createDocumentWithContent } from '../documents/documents.service.js';
 import { editorSchema } from '../documents/editorSchema.js';
 import { DEFAULT_TITLE, MAX_TITLE_LENGTH } from '../documents/schemas.js';
 import { AppError } from '../lib/AppError.js';
+import { createRateLimiter } from '../lib/rateLimit.js';
 import { currentUser, requireAuth } from '../middleware/requireAuth.js';
 import { convertUpload } from './converters.js';
-import { MAX_UPLOAD_BYTES, detectFormat } from './fileValidation.js';
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL, detectFormat } from './fileValidation.js';
 
 export const IMPORT_LIMIT = 30;
 export const IMPORT_WINDOW_MS = 15 * 60 * 1000;
@@ -27,7 +27,7 @@ const receiveFile: RequestHandler = (req, res, next) => {
     if (!err) return next();
     if (err instanceof multer.MulterError) {
       if (err.code === 'LIMIT_FILE_SIZE') {
-        return next(new AppError(413, 'FILE_TOO_LARGE', 'This file is larger than the 5 MB upload limit.'));
+        return next(new AppError(413, 'FILE_TOO_LARGE', `This file is larger than the ${MAX_UPLOAD_LABEL} upload limit.`));
       }
       return next(new AppError(400, 'BAD_UPLOAD', 'Upload exactly one file in the "file" field.'));
     }
@@ -47,17 +47,15 @@ export function importRouter() {
   const router = Router();
 
   // Conversion is CPU- and memory-heavy (decompression, parsing), so each user gets a budget.
-  const importLimiter = rateLimit({
-    windowMs: IMPORT_WINDOW_MS,
+  const importLimiter = createRateLimiter({
+    name: 'import',
     limit: IMPORT_LIMIT,
-    keyGenerator: (req) => currentUser(req).id,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    handler: (_req, _res, next) =>
-      next(new AppError(429, 'TOO_MANY_IMPORTS', 'You have imported a lot of files recently. Please wait a few minutes and try again.')),
+    windowMs: IMPORT_WINDOW_MS,
+    key: (req) => currentUser(req).id,
+    error: () => new AppError(429, 'TOO_MANY_IMPORTS', 'You have imported a lot of files recently. Please wait a few minutes and try again.'),
   });
 
-  router.post('/', requireAuth, importLimiter, receiveFile, async (req, res) => {
+  router.post('/', requireAuth, importLimiter.middleware, receiveFile, async (req, res) => {
     const file = req.file;
     if (!file) throw new AppError(400, 'NO_FILE', 'Choose a file to upload.');
 

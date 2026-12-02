@@ -8,8 +8,8 @@ import { TEST_ORIGIN, TEST_PASSWORD, createUser, resetDatabase, signIn } from '.
 let app: ReturnType<typeof createApp>;
 
 beforeEach(async () => {
-  app = createApp(); // fresh in-memory rate limiters per test
-  await resetDatabase();
+  app = createApp();
+  await resetDatabase(); // also clears the database-backed rate-limit counters
   await createUser('alice@example.com', 'Alice');
   await createUser('bob@example.com', 'Bob');
 });
@@ -55,9 +55,9 @@ describe('allowed origins', () => {
   const DATABASE_URL = 'postgresql://u:p@localhost:5432/db';
 
   it('production allows only APP_ORIGIN (normalized), never local origins', () => {
-    const cfg = loadEnv({ NODE_ENV: 'production', DATABASE_URL, APP_ORIGIN: 'https://draftspace.onrender.com/', PORT: '3000' });
-    expect(cfg.APP_ORIGIN).toBe('https://draftspace.onrender.com');
-    expect(cfg.ALLOWED_ORIGINS).toEqual(['https://draftspace.onrender.com']);
+    const cfg = loadEnv({ NODE_ENV: 'production', DATABASE_URL, APP_ORIGIN: 'https://draftspace.vercel.app/', PORT: '3000' });
+    expect(cfg.APP_ORIGIN).toBe('https://draftspace.vercel.app');
+    expect(cfg.ALLOWED_ORIGINS).toEqual(['https://draftspace.vercel.app']);
   });
 
   it('development allows the Vite dev server and the compiled app served by this server', () => {

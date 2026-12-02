@@ -3,7 +3,14 @@ import { AppError } from '../lib/AppError.js';
 
 export type ImportFormat = 'txt' | 'md' | 'docx';
 
-export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+/**
+ * 4 MB. Vercel Functions reject request bodies over 4.5 MB before the app sees them, so the file
+ * plus multipart framing must stay below that; this leaves ~0.5 MB of headroom.
+ */
+export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+export const MAX_UPLOAD_LABEL = `${MAX_UPLOAD_BYTES / (1024 * 1024)} MB`;
+/** Vercel's request body limit for Functions (Hobby and Pro default). */
+export const PLATFORM_BODY_LIMIT_BYTES = 4.5 * 1024 * 1024;
 export const SUPPORTED_EXTENSIONS = ['.txt', '.md', '.docx'] as const;
 
 const EXTENSION_FORMATS: Record<string, ImportFormat> = {

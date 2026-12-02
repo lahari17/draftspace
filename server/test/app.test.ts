@@ -49,8 +49,8 @@ describe('loadEnv', () => {
   it('requires APP_ORIGIN in production', () => {
     expect(() => loadEnv({ NODE_ENV: 'production', DATABASE_URL })).toThrow(/APP_ORIGIN/);
     expect(
-      loadEnv({ NODE_ENV: 'production', DATABASE_URL, APP_ORIGIN: 'https://x.onrender.com' }).APP_ORIGIN,
-    ).toBe('https://x.onrender.com');
+      loadEnv({ NODE_ENV: 'production', DATABASE_URL, APP_ORIGIN: 'https://docs.example.com' }).APP_ORIGIN,
+    ).toBe('https://docs.example.com');
   });
 
   it('rejects invalid values', () => {
