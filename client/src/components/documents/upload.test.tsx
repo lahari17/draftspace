@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { DocumentDetail } from '../../api/types';
 import { mockApi } from '../../test/mockApi';
 import { renderApp } from '../../test/renderApp';
-import { checkFile } from './UploadDialog';
+import { MAX_UPLOAD_BYTES, checkFile } from './UploadDialog';
 
 const ALICE = { id: 'u1', email: 'alice@draftspace.test', name: 'Alice Johnson' };
 const ok = (body: unknown) => () => ({ status: 200, body });
@@ -41,7 +41,11 @@ describe('checkFile', () => {
     expect(checkFile(file('a.pdf'))).toMatch(/Unsupported file type/);
     expect(checkFile(file('README'))).toMatch(/Unsupported file type/);
     expect(checkFile(file('empty.txt', ''))).toBe('This file is empty.');
-    expect(checkFile(new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'big.txt'))).toMatch(/5 MB/);
+    expect(MAX_UPLOAD_BYTES).toBe(4 * 1024 * 1024); // must match the server limit
+    expect(checkFile(new File([new Uint8Array(MAX_UPLOAD_BYTES)], 'max.txt'))).toBeUndefined();
+    expect(checkFile(new File([new Uint8Array(MAX_UPLOAD_BYTES + 1)], 'big.txt'))).toBe(
+      'This file is larger than the 4 MB upload limit.',
+    );
   });
 });
 

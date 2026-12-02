@@ -56,4 +56,13 @@ describe('apiFetch', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Bad gateway', { status: 502 })));
     await expect(apiFetch('/auth/me')).rejects.toMatchObject({ status: 502, code: 'HTTP_ERROR' });
   });
+
+  it('explains a platform 413 (request body over the hosting limit) that has no API error body', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('Request Entity Too Large', { status: 413 })));
+    await expect(apiFetch('/documents/import', { method: 'POST', body: new FormData() })).rejects.toMatchObject({
+      status: 413,
+      code: 'HTTP_ERROR',
+      message: 'This request is too large to send.',
+    });
+  });
 });

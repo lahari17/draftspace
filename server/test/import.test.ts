@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
+import { MAX_UPLOAD_BYTES, PLATFORM_BODY_LIMIT_BYTES } from '../src/imports/fileValidation.js';
 import { buildDocx, buildPlainZip, buildZipBomb } from './fixtures/docx.js';
 import { TEST_ORIGIN, createUser, prisma, resetDatabase, signIn } from './helpers.js';
 
@@ -180,9 +181,18 @@ describe('rejecting invalid uploads', () => {
     await expectRejected(await upload(alice, '   \n\n  \t\n', 'blank.md', 'text/markdown'), 422, 'EMPTY_DOCUMENT');
   });
 
-  it('files over 5 MB → 413', async () => {
-    const big = Buffer.alloc(5 * 1024 * 1024 + 1, 'a');
-    await expectRejected(await upload(alice, big, 'big.txt'), 413, 'FILE_TOO_LARGE');
+  it('files over 4 MB → 413 with the limit in the message', async () => {
+    const big = Buffer.alloc(MAX_UPLOAD_BYTES + 1, 'a');
+    const res = await upload(alice, big, 'big.txt');
+    await expectRejected(res, 413, 'FILE_TOO_LARGE');
+    expect(res.body.error.message).toContain('4 MB');
+  });
+
+  it('a maximum-size upload, multipart framing included, fits under Vercel’s 4.5 MB body limit', () => {
+    expect(MAX_UPLOAD_BYTES).toBe(4 * 1024 * 1024);
+    // Generous allowance for the boundary, part headers, a long file name and the title field.
+    const MULTIPART_OVERHEAD = 16 * 1024;
+    expect(MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD).toBeLessThan(PLATFORM_BODY_LIMIT_BYTES);
   });
 
   it('no file, the wrong field name, or more than one file → 400', async () => {

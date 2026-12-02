@@ -11,7 +11,7 @@ export async function resetDatabase(): Promise<void> {
     throw new UnsafeTestDatabaseError(`connected to "${row?.db ?? 'unknown'}"`);
   }
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "DocumentShare", "Document", "Session", "User" RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE "DocumentShare", "Document", "Session", "User", "RateLimit" RESTART IDENTITY CASCADE',
   );
 }
 

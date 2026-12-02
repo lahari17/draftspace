@@ -59,7 +59,11 @@ malformed JSON → 400 `BAD_JSON`, oversize body → 413, anything else → 500 
 - `Cache-Control: no-store` on every `/api` response, errors included, so private document data is
   never kept in browser or proxy caches. This matters on shared computers and for the back button
   after sign-out.
-- `x-powered-by` is disabled. `trust proxy` is enabled in production, because Render terminates TLS.
+- On Vercel the CDN serves the client, not Express. `vercel.json` gives those static responses the
+  same headers, and a test compares them against helmet's production output, so the two cannot
+  drift apart.
+- `x-powered-by` is disabled. `trust proxy 1` is enabled in production, because the platform proxy
+  (Vercel's edge) terminates TLS.
 - The JSON body limit is 2 MB.
 - Configuration and secrets come only from environment variables; `.env` files are gitignored.
 
@@ -74,7 +78,8 @@ User *───* Document via DocumentShare(role: VIEWER | EDITOR)
 | Table | Key columns | Notes |
 |---|---|---|
 | `User` | `id` uuid, `email` unique, `name`, `passwordHash` | Emails stored lowercase; bcrypt (cost 12) hashes |
-| `Session` | `tokenHash` unique, `userId`, `expiresAt` | Cascade-deleted with the user |
+| `Session` | `tokenHash` unique, `userId`, `expiresAt` | Cascade-deleted with the user; index on `expiresAt` for cleanup |
+| `RateLimit` | PK `key` (`login:<ip>` / `import:<userId>`), `hits`, `resetAt` | Fixed-window counters shared by all instances; index on `resetAt` for cleanup |
 | `Document` | `title` varchar(200), `content` jsonb, `version` int, `ownerId` | `content` is Tiptap/ProseMirror JSON; `version` supports optimistic concurrency; index on `(ownerId, updatedAt)` for the dashboard |
 | `DocumentShare` | PK `(documentId, userId)`, `role` | One share per user per document; index on `userId` for "Shared with me"; cascade-deleted with the document or user |
 
@@ -89,7 +94,8 @@ The same code runs everywhere; only environment variables differ.
 |---|---|---|---|
 | Development | local `draftspace_dev` (role `draftspace_dev_user`) | `server/.env` | `prisma migrate dev` (may reset; dev only) |
 | Test | local `draftspace_test` (role `draftspace_test_user`) | `server/.env.test` | `prisma migrate deploy` in test global setup |
-| Production | Neon `draftspace_prod` | Render environment only | `prisma migrate deploy` at service start |
+| Production | Neon `draftspace_prod`, branch `production` | Vercel Production environment only | `prisma migrate deploy` in the Vercel build, after a successful compile |
+| Preview | Neon branch `preview` (copy-on-write, isolated) | Vercel Preview environment only | same, against the preview branch |
 
 - **Runtime vs. migration connections.** The app connects with `DATABASE_URL` through the `pg`
   driver adapter (`src/db.ts`); the Prisma CLI uses `DIRECT_URL` (`prisma.config.ts`). Locally both
@@ -105,7 +111,8 @@ The same code runs everywhere; only environment variables differ.
 Defense in depth, so a misconfiguration fails loudly instead of touching real data:
 
 1. **Credentials:** separate roles per database, with `CONNECT` revoked from `PUBLIC`; the test role
-   cannot open `draftspace_dev`. Production credentials exist only in Render.
+   cannot open `draftspace_dev`. Production credentials exist only in the hosting platform's
+   environment settings (Vercel).
 2. **Test environment loading:** tests read only `server/.env.test` (with override, so stray shell
    variables cannot redirect them) and force `NODE_ENV=test`; the app's own `.env` loading is
    disabled under `NODE_ENV=test`.
@@ -137,7 +144,11 @@ Seeded accounts sign in with email and password; there is no self-registration.
 - `requireAuth` hashes the cookie, loads the session and user, rejects (and deletes) expired
   sessions, and attaches `req.user`. Logout really ends the session server-side, which a stateless
   JWT cannot do without extra infrastructure.
-- Expired sessions for a user are pruned at that user's next login.
+- Expired sessions for a user are pruned at that user's next login. In addition, all expired
+  sessions and rate-limit counters are deleted on sign-in, at most every 10 minutes per instance
+  (`src/maintenance.ts`, using indexes on `expiresAt` and `resetAt`). There is no long-running
+  process for a timer on serverless hosting. An expired session is always rejected (and deleted)
+  when presented, so the cleanup delay never extends access.
 - Sessions are rotated: if the browser already sent a session cookie when signing in, that session is
   deleted before the new one is issued, so an old or planted token never survives a sign-in.
 
@@ -145,10 +156,20 @@ Seeded accounts sign in with email and password; there is no self-registration.
 INVALID_CREDENTIALS` message, and an unknown email still performs a bcrypt comparison against a dummy
 hash so both paths take similar time. Responses never include `passwordHash`.
 
-**Brute-force protection.** `express-rate-limit` allows 10 *failed* login attempts per IP per 15
-minutes (successful logins are not counted) and then returns `429 TOO_MANY_ATTEMPTS`. The limiter
-uses in-memory storage, which is appropriate for a single instance; multiple instances would need a
-shared store.
+**Brute-force protection.** Each IP gets 10 *failed* login attempts per 15 minutes, then
+`429 TOO_MANY_ATTEMPTS` with `Retry-After`. Counters are kept in PostgreSQL (`src/lib/rateLimit.ts`,
+`RateLimit` table) because serverless instances share no memory.
+- **Atomic counting.** Every attempt is counted up front with a single
+  `INSERT … ON CONFLICT DO UPDATE … RETURNING`, and PostgreSQL's row lock gives concurrent requests
+  distinct counts. Parallel guesses therefore cannot overshoot the limit; a test fires 15 at once
+  and exactly 10 get through.
+- **Successful sign-ins are refunded** before the response is sent. `express-rate-limit`'s
+  `skipSuccessfulRequests` refunds *after* the response, which a frozen serverless instance might
+  never run.
+- **Database clock.** Windows use the database clock in UTC (`timezone('UTC', now())`). Instances
+  never disagree on time, and the database session's time zone doesn't matter. The local test
+  database runs in America/Los_Angeles and Neon in UTC, and tests cover both.
+- **IPv6.** Addresses are grouped by /56 using `express-rate-limit`'s `ipKeyGenerator`.
 
 **CSRF.** All API routes share one origin with the client, and:
 
@@ -374,8 +395,11 @@ Raw HTML in Markdown is escaped and shown as literal text, never interpreted.
 
 ### Validation and limits (`imports/fileValidation.ts`, `imports/import.routes.ts`)
 
-- **Multer** with in-memory storage, so files are never written to disk. Limits: 5 MB per file,
-  exactly one file, at most 2 small text fields, 3 multipart parts.
+- **Multer** with in-memory storage, so files are never written to disk. Limits: 4 MB per file,
+  exactly one file, at most 2 small text fields, 3 multipart parts. 4 MB keeps a maximum upload,
+  multipart framing included, under Vercel's 4.5 MB request-body limit (asserted by a test). Bodies
+  over 4.5 MB are rejected by Vercel itself with a non-JSON 413, which the client also turns into a
+  readable message. The client checks the same 4 MB limit before uploading.
 - **Type:** an extension allowlist (`.txt`, `.text`, `.md`, `.markdown`, `.docx`). The browser's MIME
   type must be consistent with the extension; an empty value or `application/octet-stream` is
   accepted, since browsers often report those.
@@ -406,7 +430,7 @@ Raw HTML in Markdown is escaped and shown as literal text, never interpreted.
   | 400 | `NO_FILE` | No file was sent |
   | 400 | `BAD_UPLOAD` | Wrong field name, more than one file, or a malformed body |
   | 400 | `UNSUPPORTED_FILE_TYPE` | Extension not allowed, or MIME type contradicts it |
-  | 413 | `FILE_TOO_LARGE` | File is over 5 MB |
+  | 413 | `FILE_TOO_LARGE` | File is over 4 MB |
   | 422 | `INVALID_FILE` | Corrupt, binary, not UTF-8, or not a Word document |
   | 422 | `EMPTY_FILE` | File has 0 bytes |
   | 422 | `EMPTY_DOCUMENT` | Converted document contains no text |
@@ -500,8 +524,6 @@ described under *File import*.
 - **Sharing reveals whether an email has an account.** `PUT …/shares` returns `404 USER_NOT_FOUND`
   for an unknown email, and only signed-in users can call it. This is standard for document sharing:
   users need to know why a share failed.
-- **Rate limiters are in memory and per instance.** That is correct for the single Render instance,
-  but scaling out would need a shared store.
 - **The login limit is per IP, not per account.** Very slow, distributed guessing against one account
   is not throttled. There is no self-registration, and the demo passwords are chosen at deploy time.
 - **Sessions last 7 days without sliding renewal, and are not bound to an IP or device.**
@@ -511,48 +533,93 @@ described under *File import*.
 
 ## Deployment
 
+### Vercel + Neon
+
 ```
-GitHub (main) ──push──> Render web service "draftspace" (Node 24, free plan, Ohio)
-                          build:  npm ci --include=dev && npm run build
-                          start:  prisma migrate deploy && node server/dist/index.js
-                          health: GET /api/health
-                                 │ DATABASE_URL (pooled)      │ DIRECT_URL (direct, migrations)
-                                 ▼                            ▼
-                          Neon PostgreSQL 17 — database draftspace_prod (AWS us-east-2)
+GitHub ──push──> Vercel project (Hobby, Node 24, region cle1)
+                   install: npm ci --include=dev
+                   build:   npm run build && npm run db:deploy -w server   (migrations after a good build)
+                   ├─ CDN: client/dist ── /assets/* immutable; every page route → /index.html
+                   │        security headers from vercel.json (= helmet's, test-enforced)
+                   └─ Function api/index.mjs = createApp() from server/dist ── /api/* (original URL kept)
+                         │ DATABASE_URL (pooled)                 │ DIRECT_URL (direct, build-time migrations)
+                         ▼                                       ▼
+          Neon PostgreSQL 17, draftspace_prod, AWS us-east-2: branch production (Production), branch preview (Preview)
 ```
 
-- **One service, one origin.** Express serves `/api/*` and the built client from `client/dist`, with
-  an SPA fallback. There is no CORS and no cross-site cookies. Render terminates TLS, and the server
-  trusts exactly one proxy hop (`trust proxy 1`), which is Render's guidance. Render appends the
-  client address to `X-Forwarded-For` without stripping incoming values, so trusting more hops would
-  let clients spoof the IP the rate limiter sees.
-- **Blueprint** (`render.yaml`): runtime, region and plan, build and start commands, the health
-  check, and non-secret variables (`NODE_VERSION=24`, `NODE_ENV`, `APP_ENV`). `DATABASE_URL` and
-  `DIRECT_URL` are `sync: false`, so Render asks for them and they never appear in the repository.
-- **Build:** `--include=dev` is required because `NODE_ENV=production` would otherwise make
-  `npm ci` skip TypeScript, Vite and the other build tools. `postinstall` and the server build
-  both run `prisma generate`. The generated client is not committed.
-- **Migrations at start.** `prisma migrate deploy` runs before the server starts. Render's
-  pre-deploy command is a paid feature, which is why this happens at start. The command is
-  idempotent and non-destructive; a failed migration stops the start, so the previous deploy keeps
-  serving. Destructive commands (`migrate dev` and `reset`) are refused outside local development
-  by `prisma.config.ts`.
-- **Origin.** `APP_ORIGIN`, if set, is the only allowed origin in production. Otherwise the server
-  uses `RENDER_EXTERNAL_URL`, which Render sets to `https://<service>.onrender.com`. If neither is
-  present, startup fails.
-- **Connections.** The app uses Neon's pooled endpoint (PgBouncer) through `@prisma/adapter-pg`,
-  with one pool per process. Migrations use the direct endpoint, which Prisma Migrate requires.
-- **Seeding** (`db:seed:prod`) runs once from a developer machine. It has its own guards
-  (`resolveSeedConfig`, unit-tested):
-  - `server/.env` is never read, so a missing variable can't fall back to development values;
-  - it requires `APP_ENV=production` and `ALLOW_PROD_SEED=true`;
-  - the database must not be local;
-  - the password must be at least 12 characters.
+- **One project, one origin, unchanged Express app.** `api/index.mjs` does two things: it imports
+  `createApp` from the compiled server and exports the app as the function's default export. Vercel
+  runs it on Fluid compute, so one instance serves many concurrent requests.
+  - **Rewrites.** The first rule sends `/api/(.*)` to `/api`; Vercel keeps the original URL, so
+    Express routes exactly as it does locally. The second, `/((?!api/).*)` → `/index.html`, is the
+    SPA fallback. It excludes `/api`, so an API path can never return HTML.
+  - **Static files.** They are checked before rewrites, so built assets are served directly.
+  - **Tests.** They pin the routing table and the entry file's wiring, and drive the entry module
+    itself through the full middleware stack.
+- **Alternatives considered:**
+  - *Zero-config Express:* it expects static files in `public/` and ignores `express.static`, which
+    doesn't fit the workspace layout.
+  - *Two projects joined by an external rewrite:* Vercel would then overwrite the client IP with its
+    own, and the backend would be reachable directly.
+  - *Vercel Services:* still in beta.
+- **Client IP and `trust proxy 1`.** Vercel is the outermost proxy and **overwrites**
+  `X-Forwarded-For` with the real client IP, so `req.ip` cannot be spoofed and the per-IP login
+  limit holds. The local Vercel emulation sent 10 failed logins, each with a different spoofed
+  header, and the 11th was blocked. To verify again on every new deployment platform.
+- **Origins.** These come from Vercel's system variables, never from the request's `Host` header:
+  - **production:** `APP_ORIGIN` (if set, e.g. a custom domain), `https://$VERCEL_PROJECT_PRODUCTION_URL`
+    and `https://$VERCEL_URL`;
+  - **preview:** `https://$VERCEL_BRANCH_URL` and `https://$VERCEL_URL`. Previews never trust the
+    production domain.
 
-  The development seed, in turn, refuses non-local databases.
-- **Verified before deployment** by copying only the files Git would commit (no `.env`, no
-  `node_modules`) into a clean directory. There, the exact Render build command was run with
-  `NODE_ENV=production`, then the start command with production settings against a local
-  database. The checks were: migrations check and server start, `/api/health`, the full workflow
-  (sign in, save, rename, share, import, sign out), the production-only CSP directive
-  `upgrade-insecure-requests`, HSTS, and the `Secure; HttpOnly; SameSite=Lax` session cookie.
+  Hostnames are validated.
+- **Cookies.** These are unchanged (`HttpOnly; Secure; SameSite=Lax; Path=/`, host-only).
+  `vercel.app` is on the Public Suffix List, so other projects' subdomains cannot set or read them.
+- **Migrations.** `prisma migrate deploy` runs at the end of the build, only if the client and server
+  compiled (`&&`).
+  - It is idempotent and non-destructive, and Prisma's advisory lock serializes concurrent builds.
+  - A failure fails the build, so the previous deployment keeps serving.
+  - It runs *before* new code goes live, so schema changes must be additive: expand first, contract
+    in a later deployment. Both migrations so far are additive.
+  - `prisma.config.ts` refuses to run when:
+    - `DIRECT_URL` is a pooled (`-pooler`) host, which can't reliably hold the advisory lock;
+    - on Vercel, `DIRECT_URL` is missing, `APP_ENV` isn't `production`, or the host is local.
+- **Preview isolation.** The Preview environment's variables point at the Neon `preview` branch.
+  Database URLs are scoped per environment and never set to "All Environments".
+- **Production builds.** Production is always built from the production Git branch (`main`) with
+  the Production variables, which migrates the Neon `production` branch. A preview deployment is
+  never promoted, because it was built and migrated against the preview database.
+- **Serverless constraints:**
+  - **Rate limits:** PostgreSQL-backed and atomic (see *Brute-force protection*).
+  - **Cleanup:** piggybacks on sign-in and is awaited, because work after the response is not
+    guaranteed to run.
+  - **Uploads:** 4 MB (Vercel's body limit is 4.5 MB).
+  - **Files:** stay in memory; the function filesystem is read-only.
+  - **Duration:** `maxDuration` is 60 s.
+  - **Connections:** `@prisma/adapter-pg` handles errors from idle pool connections (logged, not
+    thrown), so a connection closed while an instance is suspended cannot crash the process.
+- **Packaging.** The Prisma 7 client loads its WASM query compiler through literal `import()`
+  specifiers, which Vercel's file tracing follows. The preview's `/api/health` (which runs a
+  database query) is the check that the bundle is complete. If it ever fails with a missing-module
+  error, add `includeFiles` for the module to `functions` in `vercel.json`.
+- **Verified locally** with an emulator driven by the real `vercel.json` (filesystem first, the
+  rewrites in order, `headers` rules, the `X-Forwarded-For` overwrite and the 4.5 MB body limit),
+  calling the built `api/index.mjs`. Checks covered:
+  - SPA deep links, the static CSP and HSTS, immutable assets, and the JSON 404 for unknown API
+    routes;
+  - Prisma at runtime, and the `Secure` cookie;
+  - a hostile origin being rejected;
+  - multipart import, the app's 4 MB 413 and the platform's 4.5 MB 413;
+  - IP spoofing, as described above;
+  - the full workflow: sign in, save, rename, share, import, sign out.
+
+### Seeding
+
+`db:seed:prod` runs once per database (the Neon `preview` and `production` branches) from a developer
+machine. It has its own guards (`resolveSeedConfig`, unit-tested):
+- `server/.env` is never read;
+- it requires `APP_ENV=production` and `ALLOW_PROD_SEED=true`;
+- the database must not be local;
+- the password must be at least 12 characters.
+
+The development seed, in turn, refuses non-local databases.
