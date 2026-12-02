@@ -16,11 +16,17 @@ const summary = (overrides: Partial<DocumentSummary>): DocumentSummary => ({
   updatedAt: new Date().toISOString(),
   owner: ALICE,
   myRole: 'owner',
+  shareCount: 0,
   ...overrides,
 });
 
 const detail = (overrides: Partial<DocumentDetail>): DocumentDetail => ({
-  ...summary({}),
+  id: 'd1',
+  title: 'Doc',
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+  owner: ALICE,
+  myRole: 'owner',
   version: 3,
   content: {
     type: 'doc',

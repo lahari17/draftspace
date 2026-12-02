@@ -231,6 +231,72 @@ Rename and delete use dialogs built on the native `<dialog>` element (focus hand
 backdrop to close); results are confirmed with toasts. Actions are shown only when the user's role
 allows them; the server enforces the same rules regardless.
 
+## Sharing
+
+### Permission model: viewer / editor roles
+
+The requirements asked whether basic sharing (any grant = full edit access) or viewer/editor
+permissions fit this product. DraftSpace uses **viewer/editor roles**:
+
+- The extra cost is small: one enum column on the existing share row, one rank comparison in the
+  access helper, and one select in the dialog.
+- The product value is real: sharing a document "for review" without allowing edits is one of the
+  most common sharing needs, and adding roles later would require a migration and UI rework.
+- Finer-grained permissions (commenter, per-section rights, groups, link sharing) were not added;
+  they are not required and would add complexity out of proportion to their value here.
+
+| Capability | Owner | Editor | Viewer | No access |
+|---|:-:|:-:|:-:|:-:|
+| Open / read | ✓ | ✓ | ✓ | 404 |
+| Edit content, rename | ✓ | ✓ | 403 | 404 |
+| Delete document | ✓ | 403 | 403 | 404 |
+| See collaborators, share, change roles, remove people | ✓ | 403 | 403 | 404 |
+| Leave (remove own access) | — | ✓ | ✓ | 404 |
+
+Ownership is a column on `Document`, not a share, so the owner can never be removed or downgraded
+through sharing, and there is exactly one owner per document. Ownership transfer is not supported.
+
+### Sharing API
+
+Mounted under the documents router (`/api/documents/:id/shares`); all routes require a session.
+
+| Method & path | Who | Behavior |
+|---|---|---|
+| `GET /api/documents/:id/shares` | owner | `{ shares: [{ user, role, createdAt }] }`, oldest first |
+| `PUT /api/documents/:id/shares` | owner | `{ email, role: 'viewer' \| 'editor' }`; creates (`201`) or updates the role (`200`). Unknown email → `404 USER_NOT_FOUND`; the owner's own email → `400 CANNOT_SHARE_WITH_SELF` |
+| `DELETE /api/documents/:id/shares/:userId` | owner, or that user | Revokes access (`204`); `404` if that user had no share |
+
+- People are invited by the email of an existing account (seeded accounts; there is no sign-up or
+  invitation email). Emails are matched case-insensitively.
+- Revealing whether an email has an account is acceptable here: only the document owner can call
+  this endpoint, and accounts are seeded within one team.
+- `PUT` is idempotent (upsert on the `(documentId, userId)` primary key), so changing a role and
+  adding a person share one code path and can never create duplicate shares.
+- Authorization goes through the same `documents/access.ts` helpers as document routes, and every
+  request re-reads the share row, so revocations and role changes take effect on the very next
+  request. An open editor whose access was revoked or downgraded gets 403/404 on its next save and
+  shows a "your edit access was removed" banner with a reload button.
+- Dashboard list items include `shareCount` so owned documents can show "Shared with N".
+
+### Client
+
+- `api/sharing.ts` — `useShares`, `useShareDocument` (add or change role), `useRemoveShare`
+  (remove someone, or leave). Mutations refresh the share list and the dashboard lists.
+- `components/sharing/ShareDialog.tsx` — email field with role select and inline errors from the
+  API (unknown account, self-share, invalid email), the owner row, and one row per collaborator
+  with an accessible role select and a remove button; loading, empty and error states; toasts.
+- `components/sharing/LeaveDialog.tsx` — confirmation for leaving a shared document.
+- The dashboard shows Share / Rename / Delete or Rename / Leave per row according to the role, and
+  the editor header shows **Share** only to the owner. These are conveniences; the server enforces
+  every rule independently.
+
+### Tests
+
+`server/test/sharing.test.ts` runs a full **authorization matrix**: 8 actions (read, save, rename,
+delete, list shares, add share, change role, remove someone else) × 4 actors (owner, editor,
+viewer, stranger) against the real test database, plus validation, immediate revocation and
+downgrade, leaving, cascade on delete, and persistence of share rows.
+
 ## Development workflow
 
 The API (`npm run dev:server`, `tsx watch`) and the Vite dev server (`npm run dev:client`) run in
@@ -240,5 +306,4 @@ proxies `/api` to port 3000 so the browser still sees one origin.
 
 ## Planned components
 
-The sharing API and dialog (M4), file import (M5), and deployment (M7) will be documented here as
-they are implemented.
+File import (M5) and deployment (M7) will be documented here as they are implemented.

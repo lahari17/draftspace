@@ -6,6 +6,13 @@ import { EMPTY_DOCUMENT, validateDocumentContent } from './editorSchema.js';
 import { DEFAULT_TITLE, type UpdateDocumentBody } from './schemas.js';
 
 const ownerSelect = { select: { id: true, name: true, email: true } } as const;
+const summarySelect = {
+  id: true,
+  title: true,
+  createdAt: true,
+  updatedAt: true,
+  _count: { select: { shares: true } },
+} as const;
 
 export interface DocumentSummary {
   id: string;
@@ -14,9 +21,11 @@ export interface DocumentSummary {
   updatedAt: Date;
   owner: { id: string; name: string; email: string };
   myRole: DocumentRole;
+  /** Number of people (besides the owner) with access. */
+  shareCount: number;
 }
 
-export interface DocumentDetail extends DocumentSummary {
+export interface DocumentDetail extends Omit<DocumentSummary, 'shareCount'> {
   content: unknown;
   version: number;
 }
@@ -27,26 +36,24 @@ export async function listDocuments(userId: string, scope: 'owned' | 'shared'): 
     const docs = await prisma.document.findMany({
       where: { ownerId: userId },
       orderBy: { updatedAt: 'desc' },
-      select: { id: true, title: true, createdAt: true, updatedAt: true, owner: ownerSelect },
+      select: { ...summarySelect, owner: ownerSelect },
     });
-    return docs.map((d) => ({ ...d, myRole: 'owner' as const }));
+    return docs.map(({ _count, ...d }) => ({ ...d, myRole: 'owner' as const, shareCount: _count.shares }));
   }
 
   const docs = await prisma.document.findMany({
     where: { shares: { some: { userId } } },
     orderBy: { updatedAt: 'desc' },
     select: {
-      id: true,
-      title: true,
-      createdAt: true,
-      updatedAt: true,
+      ...summarySelect,
       owner: ownerSelect,
       shares: { where: { userId }, select: { role: true } },
     },
   });
-  return docs.map(({ shares, ...d }) => ({
+  return docs.map(({ shares, _count, ...d }) => ({
     ...d,
     myRole: shares[0]?.role === 'EDITOR' ? ('editor' as const) : ('viewer' as const),
+    shareCount: _count.shares,
   }));
 }
 

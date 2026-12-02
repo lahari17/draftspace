@@ -17,11 +17,21 @@ export interface DocumentSummary {
   updatedAt: string;
   owner: User;
   myRole: DocumentRole;
+  /** Number of people (besides the owner) with access. */
+  shareCount: number;
 }
 
-export interface DocumentDetail extends DocumentSummary {
+export interface DocumentDetail extends Omit<DocumentSummary, 'shareCount'> {
   content: JSONContent;
   version: number;
+}
+
+export type ShareRole = 'viewer' | 'editor';
+
+export interface Share {
+  user: User;
+  role: ShareRole;
+  createdAt: string;
 }
 
 export interface DocumentUpdateResult {

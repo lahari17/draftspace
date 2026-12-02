@@ -9,13 +9,14 @@ interface DialogProps {
   children: ReactNode;
   /** Footer actions, e.g. Cancel / Confirm buttons. */
   footer?: ReactNode;
+  size?: 'md' | 'lg';
 }
 
 /**
  * Modal built on the native <dialog> element: focus is trapped inside and restored on close by the
  * browser, Escape closes it, and the rest of the page is inert while it is open.
  */
-export function Dialog({ open, onClose, title, description, children, footer }: DialogProps) {
+export function Dialog({ open, onClose, title, description, children, footer, size = 'md' }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -40,7 +41,7 @@ export function Dialog({ open, onClose, title, description, children, footer }: 
         // Clicking the backdrop (the dialog element itself, outside the panel) closes it.
         if (event.target === event.currentTarget) onClose();
       }}
-      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-900/40"
+      className={`m-auto w-[calc(100%-2rem)] ${size === 'lg' ? 'max-w-lg' : 'max-w-md'} rounded-xl bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-900/40`}
     >
       {open && (
         <div className="p-6">

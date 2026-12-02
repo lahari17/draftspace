@@ -6,6 +6,8 @@ import { Button } from '../components/Button';
 import { DeleteDialog } from '../components/documents/DeleteDialog';
 import { DocumentList, DocumentListSkeleton } from '../components/documents/DocumentList';
 import { RenameDialog } from '../components/documents/RenameDialog';
+import { LeaveDialog } from '../components/sharing/LeaveDialog';
+import { ShareDialog } from '../components/sharing/ShareDialog';
 import { ErrorState } from '../components/ErrorState';
 import { FileTextIcon, PlusIcon, SearchIcon } from '../components/Icons';
 import { useToast } from '../components/Toast';
@@ -36,6 +38,8 @@ export function DocumentsPage({ scope }: { scope: DocumentScope }) {
   const [query, setQuery] = useState('');
   const [renaming, setRenaming] = useState<DocumentSummary | null>(null);
   const [deleting, setDeleting] = useState<DocumentSummary | null>(null);
+  const [sharing, setSharing] = useState<DocumentSummary | null>(null);
+  const [leaving, setLeaving] = useState<DocumentSummary | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -107,11 +111,19 @@ export function DocumentsPage({ scope }: { scope: DocumentScope }) {
           No documents match “{query.trim()}”.
         </p>
       ) : (
-        <DocumentList documents={filtered} onRename={setRenaming} onDelete={setDeleting} />
+        <DocumentList
+          documents={filtered}
+          onRename={setRenaming}
+          onDelete={setDeleting}
+          onShare={setSharing}
+          onLeave={setLeaving}
+        />
       )}
 
       <RenameDialog document={renaming} onClose={() => setRenaming(null)} />
       <DeleteDialog document={deleting} onClose={() => setDeleting(null)} />
+      <ShareDialog document={sharing} onClose={() => setSharing(null)} />
+      <LeaveDialog document={leaving} onClose={() => setLeaving(null)} />
     </section>
   );
 }

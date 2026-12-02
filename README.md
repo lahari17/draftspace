@@ -2,10 +2,9 @@
 
 A lightweight collaborative document editor: create, edit, upload and share rich-text documents.
 
-> **Status:** milestone M3 (documents and editor). Sign in, create, rename, edit, autosave, reopen and
-> delete rich-text documents. Documents shared with you (seeded) can be opened according to your role.
-> The sharing dialog (M4) and file upload (M5) arrive in later milestones — this README is updated as
-> each one lands.
+> **Status:** milestone M4 (sharing). Sign in, create, edit, autosave and reopen rich-text documents,
+> and share them with other users as viewers or editors. File upload (M5) and deployment (M7) arrive
+> in later milestones — this README is updated as each one lands.
 
 ## Features (so far)
 
@@ -20,7 +19,15 @@ A lightweight collaborative document editor: create, edit, upload and share rich
   *All changes saved*, or *Couldn't save — Retry*. Leaving the page with unsaved edits prompts a warning.
 - **Conflicts** — if the document was saved elsewhere in the meantime, your save is rejected rather
   than silently overwriting it, and the editor offers to reload the latest version.
-- **Roles** — viewers see a read-only document; editors can edit and rename; only the owner can delete.
+- **Sharing** — the owner opens **Share** (in the editor header or on a dashboard row), enters a
+  colleague's email, and chooses **Viewer** or **Editor**. The dialog lists everyone with access, where
+  the owner can change roles or remove people. Changes apply immediately.
+- **Roles** — viewers see a read-only document; editors can edit and rename; only the owner can share
+  or delete. Collaborators can **leave** a shared document from *Shared with Me*. Owned documents
+  that are shared show "Shared with N" on the dashboard.
+
+To try sharing locally, sign in as alice, share a document with `bob@draftspace.test`, then sign in as
+bob (for example in a private window) and open *Shared with Me*.
 
 ## Tech stack
 

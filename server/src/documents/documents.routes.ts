@@ -1,20 +1,13 @@
-import { Router, type Request } from 'express';
-import { notFound } from '../lib/AppError.js';
+import { Router } from 'express';
+import { parseDocumentId as documentId } from '../lib/params.js';
 import { currentUser, requireAuth } from '../middleware/requireAuth.js';
+import { sharingRouter } from '../sharing/sharing.routes.js';
 import * as documents from './documents.service.js';
-import { createDocumentBody, documentIdParams, listQuery, updateDocumentBody } from './schemas.js';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** The :id route parameter; malformed ids cannot exist, so they are a 404 rather than a 400. */
-function documentId(req: Request): string {
-  const { id } = documentIdParams.parse(req.params);
-  if (!UUID.test(id)) throw notFound('Document not found');
-  return id;
-}
+import { createDocumentBody, listQuery, updateDocumentBody } from './schemas.js';
 
 export function documentsRouter() {
   const router = Router();
+  router.use('/:id/shares', sharingRouter());
   router.use(requireAuth);
 
   router.get('/', async (req, res) => {

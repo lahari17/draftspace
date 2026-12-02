@@ -9,11 +9,6 @@ export const titleSchema = z
   .min(1, 'Title cannot be empty')
   .max(MAX_TITLE_LENGTH, `Title must be at most ${MAX_TITLE_LENGTH} characters`);
 
-export const documentIdParams = z.object({
-  // Anything that is not a UUID cannot exist, so it is treated as "not found" by the route.
-  id: z.string(),
-});
-
 export const listQuery = z.object({
   scope: z.enum(['owned', 'shared']).default('owned'),
 });

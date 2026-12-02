@@ -16,6 +16,8 @@ export interface AutosaveOptions<T> {
 export interface AutosaveState {
   status: SaveStatus;
   lastSavedAt: Date | null;
+  /** The error from the most recent failed save, if the latest save failed. */
+  error?: unknown;
 }
 
 /**
@@ -83,7 +85,7 @@ export class AutosaveController<T> {
     } catch (err) {
       this.inFlight = false;
       this.pending ??= { content }; // keep the newest unsaved content
-      this.setStatus(this.options.isConflict(err) ? 'conflict' : 'error');
+      this.setState({ ...this.state, status: this.options.isConflict(err) ? 'conflict' : 'error', error: err });
     }
   }
 
@@ -105,7 +107,7 @@ export class AutosaveController<T> {
   }
 
   private setStatus(status: SaveStatus) {
-    this.setState({ ...this.state, status });
+    this.setState({ ...this.state, status, error: status === 'saving' ? this.state.error : undefined });
   }
 
   private setState(next: AutosaveState) {

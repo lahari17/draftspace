@@ -1,10 +1,12 @@
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { isApiError } from '../api/client';
 import type { DocumentDetail } from '../api/types';
 import { Button } from '../components/Button';
-import { AlertIcon, ArrowLeftIcon, EyeIcon } from '../components/Icons';
+import { AlertIcon, ArrowLeftIcon, EyeIcon, UserPlusIcon } from '../components/Icons';
 import { RoleBadge } from '../components/RoleBadge';
+import { ShareDialog } from '../components/sharing/ShareDialog';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import { createEditorExtensions } from './extensions';
 import { SaveStatus } from './SaveStatus';
@@ -26,6 +28,10 @@ export function DocumentEditor({ document, onReload }: DocumentEditorProps) {
   const autosave = useAutosave(document.id, document.version);
   const controllerRef = useRef(autosave.controller);
   controllerRef.current = autosave.controller;
+  const [shareOpen, setShareOpen] = useState(false);
+  // A save rejected with 403/404 means access was revoked or downgraded while the document was open.
+  const accessLost =
+    autosave.status === 'error' && (isApiError(autosave.error, 403) || isApiError(autosave.error, 404));
 
   const editor = useEditor({
     extensions: createEditorExtensions(),
@@ -80,6 +86,12 @@ export function DocumentEditor({ document, onReload }: DocumentEditorProps) {
               onRetry={() => void autosave.controller.flush()}
             />
           )}
+          {document.myRole === 'owner' && (
+            <Button onClick={() => setShareOpen(true)} className="ml-2">
+              <UserPlusIcon />
+              <span className="sr-only sm:not-sr-only">Share</span>
+            </Button>
+          )}
         </div>
         {!readOnly && (
           <div className="border-t border-slate-100 px-3 py-1.5 sm:px-4">
@@ -94,6 +106,16 @@ export function DocumentEditor({ document, onReload }: DocumentEditorProps) {
         <div role="note" className="flex items-center justify-center gap-2 bg-amber-50 px-4 py-2 text-sm text-amber-900">
           <EyeIcon className="h-4 w-4" />
           You have view-only access to this document.
+        </div>
+      )}
+
+      {accessLost && (
+        <div role="alert" className="flex flex-wrap items-center justify-center gap-3 bg-red-50 px-4 py-3 text-sm text-red-900">
+          <AlertIcon className="h-4 w-4" />
+          <span>Your edit access to this document was removed, so your latest changes could not be saved.</span>
+          <Button variant="secondary" onClick={onReload}>
+            Reload document
+          </Button>
         </div>
       )}
 
@@ -125,6 +147,13 @@ export function DocumentEditor({ document, onReload }: DocumentEditorProps) {
       <footer className="sticky bottom-0 border-t border-slate-200 bg-white/90 px-4 py-1.5 text-xs text-slate-500 backdrop-blur">
         {words} {words === 1 ? 'word' : 'words'}
       </footer>
+
+      {document.myRole === 'owner' && (
+        <ShareDialog
+          document={shareOpen ? { id: document.id, title, owner: document.owner } : null}
+          onClose={() => setShareOpen(false)}
+        />
+      )}
     </div>
   );
 }
